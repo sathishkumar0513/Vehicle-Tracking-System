@@ -141,10 +141,12 @@ docs/
 
 1. User logs in -> access token + refresh token (rotating, stored hashed server-side).
 2. Browser opens `GET /api/v1/tracking/current` -> list of authorized vehicles' latest positions.
-3. Browser opens `/ws/tracking` with the access token -> server authenticates, checks
-   membership, registers the socket under the tenant and allowed vehicle IDs.
-4. FastAPI receives position updates from Redis pub/sub (published by the Traccar consumer)
-   and sends each position only to sockets allowed to see that vehicle.
+3. Browser opens `/ws/tracking` and sends the access token in the first auth message ->
+   server authenticates, checks membership and registers the socket under the tenant and
+   allowed vehicle IDs.
+4. The WebSocket gateway polls `current_positions` for the subscribed tenant vehicles (in a
+   tenant RLS session) and sends each change only to sockets allowed to see that vehicle.
+   Redis pub/sub fan-out can replace polling when multiple API workers are introduced.
 5. On permission change, company deactivation or token expiry, the server closes the socket.
 
 ## 10. Architectural decisions

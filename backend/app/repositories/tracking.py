@@ -114,3 +114,47 @@ async def list_positions_for_route(
         .order_by(Position.fix_time.asc(), Position.traccar_position_id.asc())
     )
     return list(rows)
+
+
+async def list_authorized_vehicle_ids(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_ids: set[uuid.UUID],
+) -> set[uuid.UUID]:
+    """Return the subset of vehicle_ids that are active vehicles in this tenant."""
+    if not vehicle_ids:
+        return set()
+    rows = await session.scalars(
+        select(Vehicle.id).where(
+            Vehicle.tenant_id == tenant_id,
+            Vehicle.id.in_(vehicle_ids),
+            Vehicle.deleted_at.is_(None),
+        )
+    )
+    return set(rows)
+
+
+async def list_current_states(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_ids: set[uuid.UUID],
+) -> list[CurrentPosition]:
+    """Current positions for active vehicles in this tenant."""
+    if not vehicle_ids:
+        return []
+    rows = await session.scalars(
+        select(CurrentPosition)
+        .join(
+            Vehicle,
+            (Vehicle.tenant_id == CurrentPosition.tenant_id)
+            & (Vehicle.id == CurrentPosition.vehicle_id),
+        )
+        .where(
+            CurrentPosition.tenant_id == tenant_id,
+            CurrentPosition.vehicle_id.in_(vehicle_ids),
+            Vehicle.deleted_at.is_(None),
+        )
+    )
+    return list(rows)

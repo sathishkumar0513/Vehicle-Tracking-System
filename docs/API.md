@@ -1,17 +1,19 @@
 # SAJO VTS — API Contract
 
 Base URL: `/api/v1` (implemented in phases).
-WebSocket: `/ws/tracking` (pending).
+WebSocket: `/ws/tracking` (implemented).
 
 **Implemented now (Phase 1):** health, `/auth/login`, `/auth/refresh`, `/auth/logout`,
 `/auth/me`, `/companies` (list, create, get, patch, activate, deactivate),
 `/company/settings`, `/users` (list, invite, update, remove), `/roles`,
 `/vehicle-categories`, `/vehicles` (list, create, get, patch, archive), `/devices`
 (list, register, get, patch), `/devices/{id}/assign`, `/devices/{id}/unassign`,
-`/devices/{id}/assignments`, `/devices/{id}/health` and `/devices/{id}/sync`.
-Vehicle documents, vehicle-level user permissions, drivers, Traccar sync, tracking, trips,
-geofences, alerts, reports and subscription endpoints arrive in later increments. Error
-responses use the shape below; validation failures return 422 with `validation_error`.
+`/devices/{id}/assignments`, `/devices/{id}/health`, `/devices/{id}/sync`,
+`/tracking/current`, `/tracking/positions`, `/tracking/route` and the WebSocket
+`/ws/tracking`.
+Vehicle documents, vehicle-level user permissions, drivers, trips, geofences, alerts,
+reports and subscription endpoints arrive in later increments. Error responses use the
+shape below; validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
 
@@ -169,7 +171,7 @@ Device behaviour implemented now:
 | GET | `/tracking/positions` | Implemented | Historical positions (`vehicle_id` or `device_id`, `from`, `to`, pagination). |
 | GET | `/tracking/route` | Implemented | Simplified route polyline for one vehicle and time range. |
 | GET | `/tracking/trips` | Pending | Trip list (alias of `/trips`). |
-| WS | `/ws/tracking` | Pending | Live updates. See section 13. |
+| WS | `/ws/tracking` | Implemented | Live position updates. See section 13. |
 
 Tracking behaviour implemented now:
 - All three read routes need `tracking.read`. Every company role has it. A platform admin
@@ -265,22 +267,45 @@ and verify tenant ownership on download.
 
 ## 13. WebSocket `/ws/tracking`
 
-1. Browser connects and sends an auth message (first message, within 10 s):
-   `{"type":"auth","token":"<access_token>","company_id":"<optional>"}`.
-   Tokens in query strings are avoided so they do not land in logs.
-2. Server validates the JWT, membership and permissions. On failure it closes with code
-   4401 (unauthenticated) or 4403 (forbidden).
-3. Client subscribes: `{"type":"subscribe","vehicle_ids":["..."]}`. Server intersects the
-   listed IDs with the vehicles the user may view. Other IDs are ignored, never sent.
+Full URL: `ws://<api-host>/ws/tracking` (or `wss://` behind TLS). Implemented now:
+
+1. Connect and send an auth message as the first message within 10 s:
+   `{"type":"auth","token":"<access_token>","company_id":"<optional>"}`. Tokens in
+   query strings are not used or accepted. `company_id`, when present, must match the
+   company in the access token.
+2. Server validates the JWT, user active state, company active state, membership and the
+   `tracking.read` permission. On failure it closes with 4401 (unauthenticated or expired
+   token) or 4403 (forbidden: no tracking permission, inactive membership or company,
+   company mismatch).
+3. Client subscribes: `{"type":"subscribe","vehicle_ids":["..."]}`. The server keeps only
+   IDs that are active vehicles of the user's company (up to 500 IDs per message). Other
+   IDs are ignored, never sent. Each subscribe message replaces the previous set. Invalid
+   UUIDs and non-list values are ignored.
 4. Server messages:
    - `{"type":"position","vehicle_id":"...","fix_time":"...","latitude":...,"longitude":...,"speed_kmh":...,"course":...,"ignition":...,"status":"moving"}`
-   - `{"type":"alert","alert":{...}}`
-   - `{"type":"vehicle_status","vehicle_id":"...","status":"offline"}`
-   - `{"type":"pong"}` in reply to `{"type":"ping"}`
-5. Heartbeat: server sends ping every 30 s; closes dead sockets after 90 s.
-6. Server closes sockets when the token expires, the membership is removed, the company is
-   suspended, or permissions change.
-7. No Traccar events are forwarded raw. Only mapped, tenant-filtered data is sent.
+     Sent once for each subscribed vehicle that has a stored current position right after
+     subscribe, then again whenever its stored current position changes. `fix_time` is
+     UTC; missing telemetry values are `null`.
+   - `{"type":"pong"}` in reply to `{"type":"ping"}`.
+   - `alert` and `vehicle_status` messages are not sent yet (alerts and offline marking are
+     pending).
+   - Invalid JSON, unknown message types and repeated auth messages are ignored.
+5. Heartbeat: WebSocket protocol ping/pong is handled by Uvicorn (default ping every 20 s,
+   closes after 20 s without pong). Application `{"type":"ping"}` receives `{"type":"pong"}`.
+6. Server closes sockets when the token expires (4401, checked at least every poll
+   interval). Every 30 s by default it re-validates token, membership, company and
+   permissions (4401/4403 when they no longer pass). Client messages over 32 KB close with
+   1009; more than 30 client messages in one second close with 1008; unexpected server
+   errors close with 1011.
+7. Only mapped, tenant-filtered current position fields are sent. Raw Traccar events,
+   Traccar IDs and protocol attributes are never forwarded.
+8. Update delivery: the gateway polls `current_positions` for the subscribed vehicles
+   (default every 1 s) in a session with the tenant RLS context. This works while the
+   Traccar consumer runs in a separate process. Redis pub/sub fan-out is planned to replace
+   polling when multiple API workers are used. If a device is unassigned, the stream stops
+   sending for that vehicle; refresh `/tracking/current`.
+9. Settings: `TRACKING_WS_AUTH_TIMEOUT_SECONDS=10`, `TRACKING_WS_POLL_SECONDS=1.0`,
+   `TRACKING_WS_REVALIDATE_SECONDS=30`.
 
 ## 14. Traccar boundary
 

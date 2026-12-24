@@ -94,8 +94,9 @@ Integration rules:
   repeated unknown devices is pending.
 
 Still pending: reconnect backfill, device health snapshots, event processing, REST event
-report, Redis live fan-out, browser WebSocket gateway, partition maintenance worker. None
-of this has been run against a real Traccar server (Traccar is not installed locally).
+report, Redis live fan-out (the browser WebSocket gateway currently polls the database),
+partition maintenance worker. None of this has been run against a real Traccar server
+(Traccar is not installed locally).
 
 ## 4. Position ingestion rules
 
@@ -165,17 +166,25 @@ cannot be confirmed, stop and do not modify the device.
 
 ## 7. Live distribution
 
+Current Phase 1 flow (no Redis yet):
+
 ```
 Traccar WS (consumer worker) -> validate -> positions + current_positions
-    -> Redis channel (tenant-safe payload) -> FastAPI WS gateway
+    -> browser WS gateway polls current_positions for subscribed tenant vehicles
     -> only sockets authorized for that vehicle
 ```
+
+Planned scaled flow: the consumer publishes a tenant-safe payload to Redis pub/sub and the
+FastAPI WebSocket gateway forwards it instead of polling `current_positions`.
 
 - One persistent upstream Traccar WebSocket per deployment (consumer), not per user.
 - Live payloads contain only fields the UI needs: vehicle_id, fix_time, lat, lon, speed km/h,
   course, ignition, status. Raw attributes stay in the database.
-- If Redis or the consumer is down, the API serves the last stored positions and marks live
-  updates as unavailable. No fake positions are produced.
+- The gateway polls every 1 s by default (`TRACKING_WS_POLL_SECONDS`), so live latency is
+  about that interval; a new fix appears after the consumer commits it. If the consumer is
+  down, no new position messages arrive and the REST endpoints still serve the last stored
+  positions. No fake positions are produced.
+- `alert` and `vehicle_status` WebSocket messages are pending with alerts and offline marking.
 
 ## 8. Trip detection (Phase 1 design)
 

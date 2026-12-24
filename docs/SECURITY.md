@@ -62,11 +62,16 @@ Status: Phase 0 baseline. Controls marked "Phase 1" are implemented and tested i
 
 ## 5. WebSocket security
 
+Implemented for `/ws/tracking`:
 - Authentication required within 10 seconds via the first message (token not in query string).
-- Authorize membership, company status and vehicle visibility on subscribe.
-- Server filters every outgoing message by allowed vehicle IDs; no broadcast to all tenants.
-- Sockets closed on token expiry, membership removal, company suspension, permission change.
-- Message size limits and basic rate limiting.
+- Token, user active state, membership, company status and `tracking.read` are checked on
+  auth and re-checked every 30 s; sockets close on token expiry, membership removal, company
+  suspension or permission change (close codes 4401/4403).
+- Subscriptions are intersected with active vehicles of the user's company; the server
+  filters every outgoing message by subscribed vehicle IDs. No cross-tenant broadcast.
+- Client messages over 32 KB close with 1009; more than 30 client messages per second close
+  with 1008.
+- Pending: per-IP connection limits and Redis-backed shared rate limits.
 
 ## 6. Input and file security
 

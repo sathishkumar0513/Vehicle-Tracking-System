@@ -53,14 +53,15 @@ Phase 1 backend endpoints: `/api/v1/auth/login`, `/auth/refresh`, `/auth/logout`
 (list, create, get, patch, archive), `/devices` (list, register, get, patch),
 `/devices/{id}/assign`, `/devices/{id}/unassign`, `/devices/{id}/assignments`,
 `/devices/{id}/health`, `/devices/{id}/sync`, `/tracking/current`, `/tracking/positions`,
-`/tracking/route`.
+`/tracking/route`, and WebSocket `/ws/tracking` for live position updates.
 
 Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
 - Device registration creates or links the Traccar device by IMEI when `TRACCAR_ENABLED=true`.
   `POST /api/v1/devices/{id}/sync` links older local devices.
 - Live positions: `.venv/Scripts/python -m app.workers.traccar_consumer` runs the server-side
-  WebSocket consumer and stores positions and current positions. Live map, event processing
-  and alerts are pending.
+  WebSocket consumer and stores positions and current positions. The browser WebSocket
+  `/ws/tracking` sends current positions for subscribed tenant vehicles. Live map UI, event
+  processing and alerts are pending.
 
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 
@@ -106,7 +107,7 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion and tracking read APIs done; live WebSocket map, trips and alerts pending |
+| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs and live tracking WebSocket done; live map UI, trips and alerts pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |
