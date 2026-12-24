@@ -24,11 +24,16 @@ from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 Rules:
 
 1. Every tenant-owned table has `tenant_id uuid NOT NULL REFERENCES companies(id)`.
-2. RLS is **enabled and forced** on every tenant-owned table, so even the table owner is
-   filtered when the policy applies to runtime sessions.
+2. RLS is **enabled** on every tenant-owned table. The runtime role `sajo_vts_app` is not the
+   table owner and has no BYPASSRLS, so every runtime query is filtered. The owner role
+   (`sajo_vts_owner`) bypasses policies and is used only for migrations, test setup and the
+   bootstrap admin script. FORCE is not used, so owner-side maintenance stays possible;
+   runtime isolation does not depend on it.
 3. The policy compares `tenant_id` with `current_setting('app.tenant_id', true)::uuid`.
-4. The tenant context is set inside the request transaction:
-   `SELECT set_config('app.tenant_id', :tenant_id, true);` (`true` = transaction-local).
+4. FastAPI sets all context values in one call inside the request transaction with
+   `set_config(..., true)` (transaction-local): `app.tenant_id`, `app.user_id`,
+   `app.is_platform_admin` (from the database row, never the token claim) and `app.login_email`
+   (only while checking a login or inviting an existing user by email).
 5. On connection return to the pool, transaction-local settings are cleared. The session
    wrapper runs `RESET app.tenant_id` as a second safety net.
 6. Child tables use **composite foreign keys** `(tenant_id, parent_id)` pointing to a
@@ -41,15 +46,21 @@ Example policy:
 
 ```sql
 ALTER TABLE vehicles ENABLE ROW LEVEL SECURITY;
-ALTER TABLE vehicles FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY vehicles_tenant_isolation ON vehicles
-  USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
-  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+  USING (tenant_id = app_current_tenant_id())
+  WITH CHECK (tenant_id = app_current_tenant_id());
 ```
 
-Membership check happens in FastAPI before setting context. For defense in depth, a
-helper `app_has_membership(tenant_id)` may be added to policies once `memberships` exists.
+Policies use helper functions `app_current_tenant_id()`, `app_current_user_id()`,
+`app_is_platform_admin()` and `app_login_email()` defined in migration 0001.
+
+Append-only tables (`login_history`, `security_events`, `audit_logs`) allow INSERT and
+scoped SELECT only. Application writers use plain INSERT without RETURNING, so recording a
+failed login does not require SELECT visibility of the new row.
+
+Membership, company status and role permissions are checked in FastAPI before SQLAlchemy
+queries run. RLS then enforces the tenant boundary on every statement.
 
 Automated tests must prove, for every tenant table, that a session with tenant A context
 cannot `SELECT`, `INSERT`, `UPDATE` or `DELETE` tenant B rows.
@@ -249,6 +260,7 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
+- Migration 0001 is applied and covered by `backend/tests/test_rls.py`.
 
 ## 9. Deletion and retention policy
 

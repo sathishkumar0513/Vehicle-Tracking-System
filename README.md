@@ -7,8 +7,8 @@ reports and settings. No company can see another company's data.
 | Item | Value |
 |---|---|
 | Product | SAJO VTS |
-| Status | **Phase 0 — Foundation and architecture** |
-| Backend | Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18 |
+| Status | **Phase 1 — Authentication, tenancy, roles and RLS in progress** |
+| Backend | Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18, Argon2id + JWT |
 | Frontend | React, Vite, TypeScript, Tailwind CSS, Leaflet (Phase 1) |
 | GPS layer | Traccar 6.x (server-side integration only) |
 | Local dev | Windows + Git Bash, PostgreSQL 18.6 (installed) |
@@ -29,14 +29,16 @@ docs/          Architecture, database, API, GPS, security, deployment and pilot 
 Prerequisites: Python 3.12, Node.js 22+, PostgreSQL 18.
 
 ```bash
-# 1. Create the database, roles and local .env (asks nothing; reads admin password from env)
+# 1. Create roles, sajo_vts_db, sajo_vts_test and local .env (reads admin password from env)
 POSTGRES_ADMIN_PASSWORD='<postgres password>' python deployment/scripts/setup_local_db.py
 
 # 2. Backend
 cd backend
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m pytest
+.venv/Scripts/python -m alembic upgrade head       # apply migrations (owner role)
+.venv/Scripts/python -m pytest                     # uses sajo_vts_test
+.venv/Scripts/python scripts/create_super_admin.py --email admin@sajo.in --full-name "SAJO Admin"
 .venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # 3. Frontend (new terminal)
@@ -45,15 +47,21 @@ pnpm install
 pnpm dev
 ```
 
+Phase 1 backend endpoints: `/api/v1/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`,
+`/companies`, `/companies/{id}`, `/companies/{id}/activate|deactivate`, `/company/settings`,
+`/users`, `/users/invite`, `/users/{id}`, `/roles`.
+
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 
 ## Current environment notes
 
-- PostgreSQL 18.6 is installed and running on port 5432.
-- **PostGIS is not installed** in the local PostgreSQL 18. Geofence spatial work needs it
-  before Phase 1 geofence tasks.
+- PostgreSQL 18.6 is installed and running on port 5432. Databases `sajo_vts_db` (dev) and
+  `sajo_vts_test` (tests) exist, with roles `sajo_vts_owner` and `sajo_vts_app`.
+- **PostGIS is not installed** in the local PostgreSQL 18. Geofence spatial work is deferred
+  until it is installed.
 - Docker, Redis, Nginx and Traccar are not installed yet. Docker-based compose files are
-  prepared in `deployment/docker/` but have not been run.
+  prepared in `deployment/docker/` but have not been run. Login rate limiting is currently
+  in-process; move it to Redis when Redis is available.
 - `deployment/docker/docker-compose.yml` defines PostGIS, Redis and Traccar for local use
   once Docker Desktop is installed.
 
@@ -82,8 +90,8 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Discovery, architecture, foundation | In progress |
-| 1 | Auth, tenants, Traccar, live map, trips, alerts | Not started |
+| 0 | Discovery, architecture, foundation | Complete |
+| 1 | Auth, companies, memberships, roles, RLS / Traccar, vehicles, live map, trips, alerts | In progress — auth and tenancy done; Traccar and tracking pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |

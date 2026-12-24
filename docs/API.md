@@ -1,7 +1,14 @@
 # SAJO VTS — API Contract
 
-Base URL: `/api/v1` (implemented in phases; Phase 0 has only health endpoints).
-WebSocket: `/ws/tracking`.
+Base URL: `/api/v1` (implemented in phases).
+WebSocket: `/ws/tracking` (pending).
+
+**Implemented now (Phase 1):** health, `/auth/login`, `/auth/refresh`, `/auth/logout`,
+`/auth/me`, `/companies` (list, create, get, patch, activate, deactivate),
+`/company/settings`, `/users` (list, invite, update, remove) and `/roles`.
+Vehicle-level permissions, drivers, devices, tracking, trips, geofences, alerts, reports and
+subscription endpoints arrive in later increments. Error responses use the shape below;
+validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
 
@@ -48,6 +55,17 @@ payloads with internal data. Cross-tenant IDs return 404 or 403, never another t
 Token placement: access token in memory (Zustand) or short-lived; refresh token in a
 secure, HttpOnly, SameSite cookie or secure storage per deployment decision. All attempts
 are written to `login_history`; failures and lockouts to `security_events`.
+
+Implemented behaviour: Argon2id hashes; 15-minute access tokens; refresh tokens stored
+hashed as `<user_id>.<secret>` and rotated on every refresh; reuse of a rotated token
+revokes the token family (401 `refresh_token_reused`); failed logins lock the account
+(429 `account_locked`) after `LOGIN_MAX_FAILED_ATTEMPTS`; per-IP limit uses an in-process
+limiter until Redis is installed.
+
+`POST /companies` accepts an optional `admin` object to create the first Company Admin in
+the same transaction. Company codes are lowercase slugs (auto-generated when omitted).
+`POST /users/invite` requires `full_name` and `password` for a new user and only accepts
+`company_admin`, `fleet_manager`, `dispatcher` or `viewer`.
 
 ## 3. Health
 

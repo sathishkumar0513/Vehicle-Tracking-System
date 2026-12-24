@@ -15,8 +15,13 @@ Status: Phase 0 baseline. Controls marked "Phase 1" are implemented and tested i
   refresh. Reuse of an already-rotated token revokes the token family and logs a
   `security_events` row.
 - Logout revokes the refresh token family.
-- Login rate limiting per IP and per account (Redis); temporary lockout after repeated
-  failures. Every attempt goes to `login_history`; security-relevant events to `security_events`.
+- Account lockout after `LOGIN_MAX_FAILED_ATTEMPTS` failures for `LOGIN_LOCKOUT_MINUTES`
+  (stored in `users`, works across processes). Per-IP login/refresh rate limiting uses an
+  in-process sliding window for now; replace it with Redis when Redis is installed. Every
+  attempt goes to `login_history`; security-relevant events to `security_events`.
+- Refresh token reuse revokes the whole token family and records a high-severity
+  `refresh_token_reuse` security event.
+- Implemented in Phase 1 and covered by tests in `backend/tests/test_auth.py`.
 - JWT signing secret must be >= 32 random bytes. Startup fails in production if the secret
   or Traccar credentials are missing or still set to `change-me`.
 

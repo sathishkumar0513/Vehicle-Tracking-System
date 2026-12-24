@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "SAJO VTS API"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     app_env: str = "development"
     api_v1_prefix: str = "/api/v1"
 
@@ -30,6 +30,8 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://sajo_vts_app:change-me@127.0.0.1:5432/sajo_vts_db"
     database_url_migrations: str = "postgresql+psycopg://sajo_vts_owner:change-me@127.0.0.1:5432/sajo_vts_db"
+    test_database_url: str = ""
+    test_database_url_migrations: str = ""
     redis_url: str = "redis://127.0.0.1:6379/0"
 
     traccar_base_url: str = "http://127.0.0.1:8082"
@@ -39,8 +41,14 @@ class Settings(BaseSettings):
     traccar_api_timeout_seconds: int = 10
 
     jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
     jwt_access_token_minutes: int = 15
     jwt_refresh_token_days: int = 14
+
+    # Login protection (Redis-backed limiter comes when Redis is installed).
+    login_max_failed_attempts: int = 5
+    login_lockout_minutes: int = 15
+    login_rate_limit_per_minute: int = 30
 
     positions_retention_days: int = 365
 

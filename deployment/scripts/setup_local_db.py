@@ -1,13 +1,18 @@
-"""Create the local SAJO VTS database, roles and root .env file.
+"""Create the local SAJO VTS databases, roles and root .env file.
 
 Usage (Git Bash, from the project root):
     POSTGRES_ADMIN_PASSWORD='<postgres password>' python deployment/scripts/setup_local_db.py
 
-The admin password is read from the environment only. It is never printed
-or written to any file. Role passwords are generated and stored only in the
-git-ignored root .env file.
+Creates:
+  - roles sajo_vts_owner (migrations) and sajo_vts_app (runtime, RLS-enforced)
+  - database sajo_vts_db (development)
+  - database sajo_vts_test (automated tests)
 
-Idempotent: safe to run again. Existing role passwords in .env are reused.
+The admin password is read from the environment only. It is never printed
+or written to any file. Role passwords and the JWT secret are generated and
+stored only in the git-ignored root .env file.
+
+Idempotent: safe to run again. Existing secrets in .env are reused.
 """
 
 from __future__ import annotations
@@ -34,8 +39,10 @@ ADMIN_USER = os.environ.get("POSTGRES_ADMIN_USER", "postgres")
 ADMIN_PASSWORD = os.environ.get("POSTGRES_ADMIN_PASSWORD")
 
 DB_NAME = "sajo_vts_db"
+TEST_DB_NAME = "sajo_vts_test"
 OWNER_ROLE = "sajo_vts_owner"
 APP_ROLE = "sajo_vts_app"
+REQUIRED_EXTENSIONS = ("pgcrypto", "uuid-ossp")
 
 
 def generate_secret(length: int = 40) -> str:
@@ -44,12 +51,27 @@ def generate_secret(length: int = 40) -> str:
 
 
 def format_env_value(value: str) -> str:
-    """Quote values with spaces or special characters so bash can source .env."""
+    """Quote values so bash sourcing, python-dotenv and Compose all read them the same.
+
+    Single quotes are preferred (JSON like CORS_ORIGINS stays intact without
+    backslashes). Double quotes are a fallback when a value contains a single quote.
+    """
     if value == "":
         return ""
     if any(ch.isspace() for ch in value) or value[0] in "[{#\"'":
+        if "'" not in value:
+            return f"'{value}'"
         escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'
+    return value
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1]
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
     return value
 
 
@@ -62,7 +84,7 @@ def read_env_file(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        values[key.strip()] = value.strip()
+        values[key.strip()] = _unquote(value)
     return values
 
 
@@ -72,18 +94,70 @@ def role_exists(cur: psycopg.Cursor, name: str) -> bool:
 
 
 def ensure_role(cur: psycopg.Cursor, name: str, password: str) -> None:
-    if role_exists(cur, name):
+    action = "ALTER" if role_exists(cur, name) else "CREATE"
+    cur.execute(
+        sql.SQL(
+            f"{action} ROLE {{}} WITH LOGIN PASSWORD {{}} "
+            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+        ).format(sql.Identifier(name), sql.Literal(password))
+    )
+
+
+def ensure_database(cur: psycopg.Cursor, name: str) -> None:
+    cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,))
+    if cur.fetchone() is None:
         cur.execute(
-            sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS").format(
-                sql.Identifier(name), sql.Literal(password)
+            sql.SQL("CREATE DATABASE {} WITH OWNER = {} ENCODING = 'UTF8' TEMPLATE = template0").format(
+                sql.Identifier(name), sql.Identifier(OWNER_ROLE)
             )
         )
+        print(f"Created database {name}.")
     else:
         cur.execute(
-            sql.SQL("CREATE ROLE {} WITH LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS").format(
-                sql.Identifier(name), sql.Literal(password)
+            sql.SQL("ALTER DATABASE {} OWNER TO {}").format(
+                sql.Identifier(name), sql.Identifier(OWNER_ROLE)
             )
         )
+        print(f"Database {name} already exists.")
+
+    cur.execute(sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(name)))
+    for role in (OWNER_ROLE, APP_ROLE):
+        cur.execute(
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                sql.Identifier(name), sql.Identifier(role)
+            )
+        )
+
+
+def initialize_database(admin_conn: dict, dbname: str) -> list[str]:
+    """Set schema privileges, default privileges and extensions. Returns warnings."""
+    warnings: list[str] = []
+    with psycopg.connect(dbname=dbname, **admin_conn) as conn:
+        with conn.cursor() as cur:
+            cur.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+            cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(APP_ROLE)))
+            for ext in REQUIRED_EXTENSIONS:
+                cur.execute(sql.SQL("CREATE EXTENSION IF NOT EXISTS {}").format(sql.Identifier(ext)))
+            try:
+                cur.execute("CREATE EXTENSION IF NOT EXISTS postgis")
+            except psycopg.Error as exc:
+                warnings.append(
+                    f"PostGIS is not available locally in {dbname} ({exc.diag.message_primary}). "
+                    "Spatial features need PostGIS before geofence work."
+                )
+            cur.execute(
+                sql.SQL(
+                    "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
+                    "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {}"
+                ).format(sql.Identifier(OWNER_ROLE), sql.Identifier(APP_ROLE))
+            )
+            cur.execute(
+                sql.SQL(
+                    "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
+                    "GRANT USAGE, SELECT ON SEQUENCES TO {}"
+                ).format(sql.Identifier(OWNER_ROLE), sql.Identifier(APP_ROLE))
+            )
+    return warnings
 
 
 def main() -> int:
@@ -101,67 +175,22 @@ def main() -> int:
             with conn.cursor() as cur:
                 ensure_role(cur, OWNER_ROLE, owner_pw)
                 ensure_role(cur, APP_ROLE, app_pw)
+                ensure_database(cur, DB_NAME)
+                ensure_database(cur, TEST_DB_NAME)
 
-                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (DB_NAME,))
-                if cur.fetchone() is None:
-                    cur.execute(
-                        sql.SQL("CREATE DATABASE {} WITH OWNER = {} ENCODING = 'UTF8' TEMPLATE = template0").format(
-                            sql.Identifier(DB_NAME), sql.Identifier(OWNER_ROLE)
-                        )
-                    )
-                    print(f"Created database {DB_NAME}.")
-                else:
-                    cur.execute(
-                        sql.SQL("ALTER DATABASE {} OWNER TO {}").format(
-                            sql.Identifier(DB_NAME), sql.Identifier(OWNER_ROLE)
-                        )
-                    )
-                    print(f"Database {DB_NAME} already exists.")
-
-                cur.execute(
-                    sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(sql.Identifier(DB_NAME))
-                )
-                for role in (OWNER_ROLE, APP_ROLE):
-                    cur.execute(
-                        sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
-                            sql.Identifier(DB_NAME), sql.Identifier(role)
-                        )
-                    )
-
-        with psycopg.connect(dbname=DB_NAME, **admin_conn) as conn:
-            with conn.cursor() as cur:
-                cur.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
-                cur.execute(
-                    sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(APP_ROLE))
-                )
-                for ext in ("pgcrypto", "uuid-ossp"):
-                    cur.execute(sql.SQL("CREATE EXTENSION IF NOT EXISTS {}").format(sql.Identifier(ext)))
-                    print(f"Extension {ext}: ready.")
-                try:
-                    cur.execute("CREATE EXTENSION IF NOT EXISTS postgis")
-                    print("Extension postgis: ready.")
-                except psycopg.Error as exc:
-                    print(f"WARNING: PostGIS is not available locally ({exc.diag.message_primary}).")
-                    print("         Spatial features need PostGIS before Phase 1 geofence work.")
-
-                cur.execute(
-                    sql.SQL(
-                        "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
-                        "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {}"
-                    ).format(sql.Identifier(OWNER_ROLE), sql.Identifier(APP_ROLE))
-                )
-                cur.execute(
-                    sql.SQL(
-                        "ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA public "
-                        "GRANT USAGE, SELECT ON SEQUENCES TO {}"
-                    ).format(sql.Identifier(OWNER_ROLE), sql.Identifier(APP_ROLE))
-                )
+        warnings = initialize_database(admin_conn, DB_NAME)
+        warnings += initialize_database(admin_conn, TEST_DB_NAME)
     except psycopg.Error as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    for warning in warnings:
+        print(f"WARNING: {warning}")
+
     owner_url = f"postgresql+psycopg://{OWNER_ROLE}:{owner_pw}@{HOST}:{PORT}/{DB_NAME}"
     app_url = f"postgresql+asyncpg://{APP_ROLE}:{app_pw}@{HOST}:{PORT}/{DB_NAME}"
+    test_owner_url = f"postgresql+psycopg://{OWNER_ROLE}:{owner_pw}@{HOST}:{PORT}/{TEST_DB_NAME}"
+    test_app_url = f"postgresql+asyncpg://{APP_ROLE}:{app_pw}@{HOST}:{PORT}/{TEST_DB_NAME}"
     cors = json.dumps(["http://localhost:5173", "http://127.0.0.1:5173"])
 
     managed: dict[str, str] = {
@@ -174,6 +203,10 @@ def main() -> int:
         "POSTGRES_APP_PASSWORD": app_pw,
         "DATABASE_URL": app_url,
         "DATABASE_URL_MIGRATIONS": owner_url,
+        "TEST_DATABASE_URL": test_app_url,
+        "TEST_DATABASE_URL_MIGRATIONS": test_owner_url,
+        # Always regenerated so legacy escaping can never break JSON parsing.
+        "CORS_ORIGINS": cors,
     }
 
     defaults: dict[str, str] = {
@@ -191,8 +224,12 @@ def main() -> int:
         "TRACCAR_ADMIN_PASSWORD": "change-me",
         "TRACCAR_API_TIMEOUT_SECONDS": "10",
         "JWT_SECRET_KEY": env.get("JWT_SECRET_KEY") or generate_secret(64),
+        "JWT_ALGORITHM": "HS256",
         "JWT_ACCESS_TOKEN_MINUTES": "15",
         "JWT_REFRESH_TOKEN_DAYS": "14",
+        "LOGIN_MAX_FAILED_ATTEMPTS": "5",
+        "LOGIN_LOCKOUT_MINUTES": "15",
+        "LOGIN_RATE_LIMIT_PER_MINUTE": "30",
         "POSITIONS_RETENTION_DAYS": "365",
     }
 
@@ -211,7 +248,6 @@ def main() -> int:
         pass
 
     print(f"Wrote {ENV_PATH} with generated local credentials.")
-    print("Next: pip install -r backend/requirements.txt, then run the API.")
     return 0
 
 
