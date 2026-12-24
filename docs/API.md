@@ -145,6 +145,8 @@ Device behaviour implemented now:
 - Assign requires `devices.assign`, an active device and an archived-free vehicle. One active
   device per vehicle and one active vehicle per device (409 `device_already_assigned`,
   `vehicle_has_device` or `device_not_active`). Unassign returns 204 or 404 `not_assigned`.
+  Assigning moves the device's current position to the new vehicle; unassigning removes the
+  vehicle link (history keeps the vehicle at the time of each fix).
 - Traccar registration: when `TRACCAR_ENABLED=true`, `POST /devices` creates the Traccar
   device (`name = "SAJO <imei>"`, `uniqueId = imei`) before saving locally and stores
   `traccar_device_id`. If Traccar returns a duplicate IMEI (409, or 400 mentioning
@@ -161,13 +163,43 @@ Device behaviour implemented now:
 
 ## 8. Tracking
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/tracking/current` | Latest positions for authorized vehicles. |
-| GET | `/tracking/positions` | Historical positions (`vehicle_id`, `device_id`, `from`, `to`, pagination). |
-| GET | `/tracking/route` | Simplified route geometry for map display. |
-| GET | `/tracking/trips` | Trip list (alias of `/trips`, kept for the agreed contract). |
-| WS | `/ws/tracking` | Live updates. See section 13. |
+| Method | Path | Status | Purpose |
+|---|---|---|---|
+| GET | `/tracking/current` | Implemented | Latest positions per active vehicle. |
+| GET | `/tracking/positions` | Implemented | Historical positions (`vehicle_id` or `device_id`, `from`, `to`, pagination). |
+| GET | `/tracking/route` | Implemented | Simplified route polyline for one vehicle and time range. |
+| GET | `/tracking/trips` | Pending | Trip list (alias of `/trips`). |
+| WS | `/ws/tracking` | Pending | Live updates. See section 13. |
+
+Tracking behaviour implemented now:
+- All three read routes need `tracking.read`. Every company role has it. A platform admin
+  has only platform permissions, so these routes return 403 `forbidden` without a company
+  membership.
+- `/tracking/current`: optional `vehicle_id` and `status` (`moving`, `stopped`, `offline`,
+  `unknown`). Returns a list of `{vehicle_id, registration_number, category_code,
+  device_id, fix_time, latitude, longitude, speed_kmh, course, ignition, motion, status,
+  last_received_at}` sorted by registration number. Only vehicles with an active
+  assignment and a stored current position are returned. An unknown or other-company
+  `vehicle_id` returns 404. The stored `status` is returned as-is; marking a device
+  `offline` by position age is pending.
+- `/tracking/positions`: `from` and `to` are required. `to` must be later than `from`; the
+  range may not exceed 31 days. Provide `vehicle_id` or `device_id` (or both); otherwise
+  400 `scope_required`. Both bounds are inclusive. Newest fix first. Response is
+  `{items, total, page, page_size}`; default `page_size=100`, max 500. Each item is
+  `{id, device_id, vehicle_id, fix_time, received_at, latitude, longitude, speed_kmh,
+  course, altitude, accuracy, ignition, motion, battery_voltage, external_power, source}`.
+  Raw attributes and Traccar IDs are not exposed. Archived or other-company vehicles and
+  devices return 404. Positions taken before a device was assigned have `vehicle_id: null`.
+- `/tracking/route`: `vehicle_id`, `from`, `to` are required; range may not exceed 7 days.
+  Returns `{vehicle_id, registration_number, from, to, raw_point_count, point_count,
+  points}`. Consecutive duplicate coordinates are removed, then the line is simplified
+  with Douglas-Peucker (10 m tolerance). Points are oldest first and contain
+  `{fix_time, latitude, longitude, speed_kmh, course, ignition}`. GPS gaps are not filled;
+  straight lines between stored fixes may cross a gap until trip detection adds gap handling.
+- Current positions follow assignment changes: assigning a device attaches its latest
+  position to the new vehicle; unassigning removes the vehicle link. Historical positions
+  keep the vehicle that was assigned at the time of the fix.
+- Range errors return 400 `invalid_time_range`. Naive datetimes are treated as UTC.
 
 ## 9. Trips, drivers, geofences
 

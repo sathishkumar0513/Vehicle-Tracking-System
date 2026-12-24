@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +15,7 @@ from app.integrations.traccar.traccar_client import TraccarClient, TraccarError
 from app.integrations.traccar.traccar_devices import ensure_device
 from app.integrations.traccar.traccar_mappers import TraccarMappingError
 from app.models.fleet import DeviceAssignment, GpsDevice, Vehicle, VehicleCategory
+from app.models.tracking import CurrentPosition
 from app.repositories import audit as audit_repo
 from app.repositories import fleet as repo
 from app.schemas.common import Page
@@ -347,6 +349,14 @@ async def assign_device(
         ) from None
     await session.refresh(assignment)
 
+    # The device's latest position now belongs to the newly assigned vehicle.
+    current_positions = CurrentPosition.__table__
+    await session.execute(
+        update(current_positions)
+        .where(current_positions.c.device_id == device.id)
+        .values(vehicle_id=vehicle.id, updated_at=datetime.now(timezone.utc))
+    )
+
     category = await repo.get_category_by_id(session, vehicle.category_id)
     if category is None:
         raise api_error(500, "category_missing", "Vehicle category is not configured.")
@@ -388,6 +398,14 @@ async def unassign_device(
     assignment.unassigned_at = now
     assignment.unassigned_by = actor_user_id
     await session.flush()
+
+    # The device's latest position no longer belongs to a vehicle.
+    current_positions = CurrentPosition.__table__
+    await session.execute(
+        update(current_positions)
+        .where(current_positions.c.device_id == device.id)
+        .values(vehicle_id=None, updated_at=now)
+    )
 
     await audit_repo.add_audit_log(
         session,
