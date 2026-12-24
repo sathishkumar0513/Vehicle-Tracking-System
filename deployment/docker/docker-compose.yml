@@ -1,0 +1,97 @@
+# SAJO VTS — local infrastructure services (Phase 0, prepared but not yet run;
+# Docker Desktop is not installed on the current machine).
+#
+# Usage from the project root, after Docker Desktop is installed:
+#   docker compose -f deployment/docker/docker-compose.yml up -d
+#
+# Secrets are read from the root .env file. Never commit real values.
+
+name: sajo-vts
+
+services:
+  # SAJO business database with PostGIS. Host port 5433 avoids the native
+  # PostgreSQL 18 instance on 5432. Not required if PostGIS is installed natively.
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sajo_vts_db}
+      POSTGRES_USER: ${POSTGRES_OWNER_USER:-sajo_vts_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?Set POSTGRES_OWNER_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - sajo_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_OWNER_USER:-sajo_vts_owner} -d ${POSTGRES_DB:-sajo_vts_db}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Traccar keeps its own database and schema. SAJO never touches these tables.
+  traccar-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${TRACCAR_DB_NAME:-traccar}
+      POSTGRES_USER: ${TRACCAR_DB_USER:-traccar}
+      POSTGRES_PASSWORD: ${TRACCAR_DB_PASSWORD:?Set TRACCAR_DB_PASSWORD in .env}
+    volumes:
+      - traccar_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TRACCAR_DB_USER:-traccar} -d ${TRACCAR_DB_NAME:-traccar}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Traccar 6.18.1 requires Java 21 (bundled in the image).
+  # Port 8082 is bound to localhost only and must stay private.
+  # Port 5023 (GT06) is opened to trackers; enable other protocol ports only
+  # after hardware confirmation (see docs/GPS-INTEGRATION.md).
+  traccar:
+    image: traccar/traccar:6.18.1
+    restart: unless-stopped
+    depends_on:
+      traccar-db:
+        condition: service_healthy
+    environment:
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      DATABASE_DRIVER: org.postgresql.Driver
+      DATABASE_URL: jdbc:postgresql://traccar-db:5432/${TRACCAR_DB_NAME:-traccar}
+      DATABASE_USER: ${TRACCAR_DB_USER:-traccar}
+      DATABASE_PASSWORD: ${TRACCAR_DB_PASSWORD:?Set TRACCAR_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:8082:8082"
+      - "5023:5023"
+    volumes:
+      - traccar_logs:/opt/traccar/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8082/api/server >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  sajo_db_data:
+  traccar_db_data:
+  redis_data:
+  traccar_logs:

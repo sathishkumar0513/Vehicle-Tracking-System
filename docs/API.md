@@ -1,0 +1,202 @@
+# SAJO VTS — API Contract
+
+Base URL: `/api/v1` (implemented in phases; Phase 0 has only health endpoints).
+WebSocket: `/ws/tracking`.
+
+## 1. Conventions
+
+- JSON request and response bodies. UTF-8. Snake_case field names.
+- Timestamps are ISO 8601 UTC (`2026-12-24T10:15:30Z`).
+- Authentication: `Authorization: Bearer <access_token>` on every endpoint except
+  `/auth/login`, `/auth/refresh` and `/health`.
+- Tenant: derived from the authenticated user's membership. A company ID sent in the body
+  or query is treated as a request and must match a membership. A user with several
+  companies selects one explicitly; access is verified for that company.
+- Pagination: `?page=1&page_size=25` (max 100). Response: `items`, `total`, `page`, `page_size`.
+- Filtering: `?from=&to=` with ISO timestamps; `?search=` where listed.
+- Error shape:
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Human-readable summary.",
+    "details": [{"field": "registration_number", "issue": "Already exists"}],
+    "request_id": "..."
+  }
+}
+```
+
+Status codes: 200/201 success, 204 no content, 400 bad request, 401 unauthenticated,
+403 forbidden (permission or tenant), 404 not found (also used to hide other tenants'
+resources), 409 conflict, 422 validation error, 429 rate limited, 500 server error.
+
+Security: no endpoint returns Traccar hostnames, credentials, tokens or raw Traccar
+payloads with internal data. Cross-tenant IDs return 404 or 403, never another tenant's data.
+
+## 2. Authentication
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/auth/login` | Email + password. Returns access token, refresh token (rotating). Rate limited. |
+| POST | `/auth/refresh` | Rotate refresh token; reuse of an old token revokes the family. |
+| POST | `/auth/logout` | Revoke current refresh token family. |
+| GET | `/auth/me` | Current user, memberships, active company, role and permissions. |
+| POST | `/auth/password/forgot` | Request password reset (Phase 1, provider TBD). |
+| POST | `/auth/password/reset` | Complete reset with one-time token. |
+
+Token placement: access token in memory (Zustand) or short-lived; refresh token in a
+secure, HttpOnly, SameSite cookie or secure storage per deployment decision. All attempts
+are written to `login_history`; failures and lockouts to `security_events`.
+
+## 3. Health
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` (no prefix) | Liveness probe. Implemented in Phase 0. |
+| GET | `/api/v1/health` | Versioned health status. Implemented in Phase 0. |
+
+## 4. Companies and platform administration
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/companies` | Platform admin: list companies. Company user: own company only. |
+| POST | `/companies` | Platform admin: create company with first Company Admin. |
+| GET | `/companies/{id}` | Platform admin or member of that company. |
+| PATCH | `/companies/{id}` | Platform admin or `company.manage`. |
+| POST | `/companies/{id}/activate` / `/deactivate` | Platform admin, audited. |
+| GET/PATCH | `/company/settings` | Company Admin. |
+| GET | `/platform/health` | Platform admin. |
+
+## 5. Users and permissions
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/users` | List company members. |
+| POST | `/users/invite` | Invite user to company with a role. |
+| PATCH | `/users/{id}` | Update profile or membership status. |
+| DELETE | `/users/{id}` | Remove membership (soft). |
+| GET | `/roles` | System roles + permissions catalog. |
+| PUT | `/users/{id}/vehicle-permissions` | Set vehicle-level view/manage access. |
+
+## 6. Vehicles
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/vehicles` | List (search, category, status, pagination). |
+| POST | `/vehicles` | Create. Validates registration uniqueness per company. |
+| GET | `/vehicles/{id}` | Detail with device, driver and document summaries. |
+| PATCH | `/vehicles/{id}` | Update. |
+| DELETE | `/vehicles/{id}` | Archive (soft delete). Rejected if an active assignment requires cleanup. |
+| GET/POST/DELETE | `/vehicles/{id}/documents` | List/upload/remove documents (validated types and size). |
+| GET | `/vehicle-categories` | List categories. |
+
+## 7. GPS devices
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/devices` | List devices with vehicle assignment and health. |
+| POST | `/devices` | Register IMEI, protocol, manufacturer, model, firmware. Registers in Traccar server-side. |
+| GET | `/devices/{id}` | Detail. |
+| PATCH | `/devices/{id}` | Update metadata. |
+| POST | `/devices/{id}/assign` | Assign to a vehicle (same tenant only). |
+| POST | `/devices/{id}/unassign` | Close active assignment; keeps history. |
+| GET | `/devices/{id}/assignments` | Assignment history. |
+| GET | `/devices/{id}/health` | Latest and recent health snapshots. |
+
+## 8. Tracking
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/tracking/current` | Latest positions for authorized vehicles. |
+| GET | `/tracking/positions` | Historical positions (`vehicle_id`, `device_id`, `from`, `to`, pagination). |
+| GET | `/tracking/route` | Simplified route geometry for map display. |
+| GET | `/tracking/trips` | Trip list (alias of `/trips`, kept for the agreed contract). |
+| WS | `/ws/tracking` | Live updates. See section 13. |
+
+## 9. Trips, drivers, geofences
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/trips` | List trips with filters. |
+| GET | `/trips/{id}` | Trip detail with points and events. |
+| GET | `/drivers` | List drivers. |
+| POST | `/drivers` | Create driver. |
+| GET/PATCH/DELETE | `/drivers/{id}` | Detail, update, archive. |
+| POST | `/drivers/{id}/assign` | Assign driver to vehicle. |
+| GET | `/geofences` | List geofences. |
+| POST | `/geofences` | Create circular or polygon geofence. |
+| PATCH | `/geofences/{id}` | Update shape or assignment. |
+| DELETE | `/geofences/{id}` | Soft delete. |
+| GET | `/geofences/{id}/events` | Entry/exit history. |
+
+## 10. Alerts and notifications
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/alerts` | List alerts (`status`, `type`, `vehicle_id`, date range). |
+| POST | `/alerts/{id}/acknowledge` | Acknowledge. |
+| POST | `/alerts/{id}/resolve` | Resolve. |
+| GET | `/alerts/rules` | List rules. |
+| POST | `/alerts/rules` | Create rule with thresholds. |
+| PATCH | `/alerts/rules/{id}` | Update thresholds, scope, active state. |
+| DELETE | `/alerts/rules/{id}` | Disable/delete rule. |
+| GET | `/notifications` | In-app notifications. |
+| POST | `/notifications/{id}/read` | Mark read. |
+| GET | `/alerts/{id}/deliveries` | Delivery status log. |
+
+## 11. Reports
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/reports/daily` | Daily movement report. |
+| GET | `/reports/trips` | Trip history report. |
+| GET | `/reports/distance` | Distance report. |
+| GET | `/reports/idle` | Idle time report. |
+| GET | `/reports/overspeed` | Overspeed report. |
+| GET | `/reports/geofence` | Geofence events report. |
+| GET | `/reports/driver-activity` | Driver activity report. |
+| GET | `/reports/offline-vehicles` | Offline vehicles report. |
+| GET | `/reports/device-health` | Device health report. |
+| GET | `/reports/fleet-utilization` | Fleet utilization report. |
+| POST | `/reports/export` | Queue PDF/Excel export (`report_type`, `format`, filters). |
+| GET | `/reports/exports/{id}` | Export status and scoped download link. |
+| GET/POST/PATCH/DELETE | `/reports/schedules` | Scheduled reports. |
+
+All report queries are tenant-scoped and date-bounded. Exports use short-lived signed links
+and verify tenant ownership on download.
+
+## 12. Subscription (SaaS)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/plans` | Active plans. |
+| GET | `/subscription` | Current company subscription and usage. |
+| POST | `/subscriptions` | Platform admin: create/change. |
+| GET | `/invoices` | Company invoices. |
+| POST | `/invoices/{id}/pay` | Start payment through the chosen provider (Phase 3). |
+
+## 13. WebSocket `/ws/tracking`
+
+1. Browser connects and sends an auth message (first message, within 10 s):
+   `{"type":"auth","token":"<access_token>","company_id":"<optional>"}`.
+   Tokens in query strings are avoided so they do not land in logs.
+2. Server validates the JWT, membership and permissions. On failure it closes with code
+   4401 (unauthenticated) or 4403 (forbidden).
+3. Client subscribes: `{"type":"subscribe","vehicle_ids":["..."]}`. Server intersects the
+   listed IDs with the vehicles the user may view. Other IDs are ignored, never sent.
+4. Server messages:
+   - `{"type":"position","vehicle_id":"...","fix_time":"...","latitude":...,"longitude":...,"speed_kmh":...,"course":...,"ignition":...,"status":"moving"}`
+   - `{"type":"alert","alert":{...}}`
+   - `{"type":"vehicle_status","vehicle_id":"...","status":"offline"}`
+   - `{"type":"pong"}` in reply to `{"type":"ping"}`
+5. Heartbeat: server sends ping every 30 s; closes dead sockets after 90 s.
+6. Server closes sockets when the token expires, the membership is removed, the company is
+   suspended, or permissions change.
+7. No Traccar events are forwarded raw. Only mapped, tenant-filtered data is sent.
+
+## 14. Traccar boundary
+
+Never exposed to browsers: Traccar base URL, admin email/password, `/api/session` tokens,
+Traccar device IDs not needed by the UI, raw protocol attributes. All Traccar calls happen
+in `backend/app/integrations/traccar/`.

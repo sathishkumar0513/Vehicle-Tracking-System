@@ -1,0 +1,13 @@
+# SAJO VTS backend — Phase 0 foundation.
+# Phase 1+ will add: pyjwt, argon2-cffi, redis, celery, geoalchemy2, shapely, pytest-cov.
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+SQLAlchemy==2.0.59
+alembic==1.20.1
+asyncpg==0.32.0
+psycopg[binary]==3.3.6
+httpx==0.28.1
+pytest==8.4.2
+pytest-asyncio==0.26.0

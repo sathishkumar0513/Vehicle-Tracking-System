@@ -1,0 +1,191 @@
+# SAJO VTS — GPS Integration
+
+## 1. Responsibility split
+
+- **Traccar** talks to GPS trackers, decodes protocols, identifies devices by IMEI/unique ID,
+  stores its own positions and events in its own database.
+- **SAJO** consumes Traccar through REST and one persistent server-side WebSocket. SAJO maps
+  Traccar devices to SAJO devices and tenants, stores validated positions in `sajo_vts_db`,
+  fan-outs live data to authorized users, and runs trips, alerts, geofences and reports.
+- SAJO never modifies Traccar tables and never exposes Traccar to browsers.
+
+## 2. Traccar deployment baseline
+
+| Item | Requirement |
+|---|---|
+| Version | Traccar 6.18.1 (current at Phase 0; pin the version in compose) |
+| Runtime | Java 21+ (Java 21.0.12 installed locally) |
+| Memory | 2 GB host minimum; JVM heap tuned (`-Xmx`) |
+| Database | Dedicated database `traccar_db`, separate from `sajo_vts_db` |
+| API / UI port | 8082, private (Docker network or localhost only) |
+| GPS protocol ports | Only required TCP/UDP ports open; GT06 family default TCP 5023; range 5000–5300 per Traccar defaults |
+| WebSocket | `ws://<internal-host>:8082/api/socket` (not public) |
+| Admin account | Non-default password, stored only in server env/secrets |
+| Time | Host and JVM in UTC; SAJO stores UTC |
+
+Deployment steps (Docker, once Docker Desktop is installed):
+
+1. Start PostGIS/PostgreSQL, Redis and Traccar from `deployment/docker/docker-compose.yml`.
+2. Create the Traccar admin user and change the default password.
+3. Create a dedicated API user or use the admin only from the backend.
+4. Confirm `GET /api/server` works from the backend network.
+5. Do not open 8082 in the host firewall for customer traffic.
+
+## 3. Integration module
+
+Location: `backend/app/integrations/traccar/` (created as an empty package in Phase 0).
+
+| File | Responsibility |
+|---|---|
+| `traccar_client.py` | HTTP client: base URL, auth/session token refresh, timeouts, retry with exponential backoff, error mapping. Never logs credentials. |
+| `traccar_devices.py` | Create/update device in Traccar, lookup by IMEI/uniqueId, device status. |
+| `traccar_positions.py` | Fetch latest and historical positions for a device and time range. |
+| `traccar_events.py` | Consume Traccar events (ignition, alarm, geofence, device online/offline) and normalize them. |
+| `traccar_websocket.py` | Persistent server-side WebSocket client: connect, authenticate, subscribe to devices, heartbeat, reconnect with backoff, backfill after reconnect. |
+| `traccar_reports.py` | Pull trip and summary reports when needed (for reconciliation only, not as the primary trip store). |
+| `traccar_mappers.py` | Pure functions mapping Traccar devices/positions/events to SAJO models and units (knots -> km/h, etc.). Unit-tested. |
+
+Integration rules:
+
+- All Traccar access is server-side. No Traccar URL, token or credential leaves the backend.
+- Every Traccar device ID maps to exactly one SAJO `gps_devices.traccar_device_id` in one
+  tenant. Unknown devices are logged as `security_events` / integration warnings and ignored.
+- Device registration flow: validate IMEI (15 digits) -> create in Traccar -> save in SAJO
+  atomically; if the SAJO transaction fails, mark the Traccar device for cleanup.
+- Retries: exponential backoff with jitter, capped (for example 1 s -> 2 s -> 4 s ... max 60 s),
+  max attempts for request calls; infinite reconnect loop for the WebSocket with health metric.
+- Auth errors (401/403) refresh the Traccar session token, then retry once; repeated failure
+  raises an integration alert.
+
+## 4. Position ingestion rules
+
+Incoming Traccar position -> `TraccarPositionMapper` -> validation -> storage.
+
+Validation:
+
+| Rule | Action |
+|---|---|
+| Latitude in [-90, 90] and longitude in [-180, 180], both present | Else reject and log |
+| `fix_time` present and not in the future beyond a small clock skew (e.g. 5 min) | Else reject and log |
+| Device known and assigned to a SAJO tenant | Else log unknown device and ignore |
+| `speed` normalised to km/h; negative speed rejected | Store NULL if absent |
+| `course` 0–359.99; outside range stored as NULL | Never fabricate |
+| `ignition`/`motion`/`battery`/`external_power` | Store only when Traccar reports them, else NULL |
+| `accuracy` | Store when reported |
+
+Idempotency and ordering:
+
+- Unique key per partition: `(tenant_id, device_id, traccar_position_id, fix_time)`;
+  replayed positions are ignored (`ON CONFLICT DO NOTHING`).
+- Out-of-order fixes within retention are stored in history, but `current_positions` is
+  updated only when `fix_time` is newer than the stored `fix_time`.
+- A position older than the current one triggers no live alert by default.
+- Stale positions: if a device's last valid fix is older than the offline threshold (default
+  configurable, e.g. 15 min), the device is marked offline and an offline alert is raised
+  (once per offline episode, with cooldown).
+- Reconnect backfill: after a WebSocket reconnect or outage, fetch positions from Traccar
+  since the last stored `received_at`/`fix_time` for active devices, then resume live.
+
+## 5. GT06 devices
+
+Before enabling a GT06-family tracker, confirm:
+
+- Manufacturer, exact model and firmware version.
+- Whether the device truly uses the GT06 protocol (many vendors ship variants).
+- Supported tracker port in Traccar for that model (default 5023, some models differ).
+- IMEI printed on the device matches the tracker.
+- SIM data plan, operator, APN, and SMS command set for server IP/port configuration.
+- Device is configured to report to the SAJO Traccar server. Configuration is done through
+  the manufacturer-supported method only (usually SMS commands or vendor platform).
+- Document the original server settings so the device can be restored.
+
+Do not guess SMS commands. Confirm them in the device manual or with the vendor.
+
+## 6. AIS-140 devices
+
+AIS-140 (VLTD) devices in India have regulatory requirements. Traccar support alone does
+**not** make a device or SAJO AIS-140 compliant.
+
+Before any change:
+
+1. Verify the device model's AIS-140 type approval.
+2. Confirm manufacturer support for reporting to a third-party server while keeping
+   government backend connectivity.
+3. Record existing government backend configuration (IPs, ports, protocol) and emergency
+   button behavior.
+4. Obtain the manufacturer's authorized configuration procedure.
+5. Confirm the change keeps mandated emergency communication and government reporting intact.
+6. Test on a bench or a single non-critical device, never on a live passenger service first.
+
+Emergency messages (SOS) must remain separate from ordinary customer notifications and must
+not be delayed, suppressed or modified by customer alert rules. All AIS-140 configuration
+details are documented per device model in the hardware questionnaire. If any requirement
+cannot be confirmed, stop and do not modify the device.
+
+## 7. Live distribution
+
+```
+Traccar WS (consumer worker) -> validate -> positions + current_positions
+    -> Redis channel (tenant-safe payload) -> FastAPI WS gateway
+    -> only sockets authorized for that vehicle
+```
+
+- One persistent upstream Traccar WebSocket per deployment (consumer), not per user.
+- Live payloads contain only fields the UI needs: vehicle_id, fix_time, lat, lon, speed km/h,
+  course, ignition, status. Raw attributes stay in the database.
+- If Redis or the consumer is down, the API serves the last stored positions and marks live
+  updates as unavailable. No fake positions are produced.
+
+## 8. Trip detection (Phase 1 design)
+
+Configurable settings (per company, with sensible defaults):
+
+| Setting | Default (proposed) |
+|---|---|
+| Ignition/motion based start | Ignition ON or motion above 3 km/h for 60 s |
+| Trip end | Ignition OFF or speed 0 for 5 min |
+| GPS gap | Gap > 5 min or jump implies speed > 200 km/h |
+| Minimum trip distance | 0.2 km |
+| Stoppage threshold | Speed < 2 km/h for 2 min |
+
+Gap rule: when a GPS gap is detected, do not draw a straight line and do not add the
+straight-line distance unless the implied speed is physically plausible. Split the trip or
+mark a `gps_gap` event. Trip points keep only valid fixes. Average speed = distance /
+moving duration; max speed = max valid speed.
+
+## 9. Geofence processing
+
+- Geofence shapes are stored in PostGIS geometry. Entry/exit checks use spatial
+  `ST_Contains`/`ST_DWithin` against the previous known state per vehicle+geofence.
+- Only active assignments are evaluated. First known position inside a geofence creates no
+  entry alert unless a previous outside state exists (avoid startup false alarms).
+- Duplicate events are prevented by unique `(geofence_id, vehicle_id, occurred_at, event_type)`
+  and a per-vehicle/geofence state cache in Redis.
+- Hysteresis/dwell settings can reduce boundary flicker (Phase 2 tuning).
+
+## 10. Alert evaluation summary
+
+| Alert | Trigger source |
+|---|---|
+| Overspeed | Position speed above rule threshold, with cooldown per vehicle |
+| Vehicle offline | No valid fix for the offline threshold |
+| Ignition ON/OFF | Ignition state transition from positions/events |
+| Geofence entry/exit | PostGIS state change |
+| Power disconnection | External power false / power-cut event from device |
+| Device connection restored | Device back online after an offline episode |
+| Emergency button | Device SOS event (kept separate from customer rules) |
+| Unusual stoppage | Stoppage longer than threshold at an unexpected location/time |
+
+Alert thresholds are per-company rules. Notifications record provider confirmation before
+showing `delivered`.
+
+## 11. Testing with simulated GPS data
+
+- Automated tests use a fake Traccar server (mocked HTTP and WebSocket) and synthetic
+  positions. Covered cases: valid fix, invalid coordinates, duplicate, out-of-order, stale,
+  unknown device, offline, reconnected, ignition transitions, overspeed, multiple devices
+  at once.
+- Tests assert that missing telemetry stays NULL and that no cross-tenant position leaks.
+- Simulated tests **do not** prove physical device connectivity. A physical GT06/AIS-140
+  test requires the actual device, SIM and confirmation over the network, and is recorded
+  in [PILOT-TESTING.md](PILOT-TESTING.md).

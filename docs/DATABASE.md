@@ -1,0 +1,259 @@
+# SAJO VTS — Database Design
+
+Database: `sajo_vts_db` (PostgreSQL 18, PostGIS required for spatial features).
+Naming: snake_case, plural table names. All primary keys are UUID (`gen_random_uuid()`
+from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
+
+> Status: Phase 0 design. Tables and migrations arrive in Phase 1. PostGIS is not yet
+> installed on the local PostgreSQL 18 instance; enable it before geofence work.
+
+## 1. Roles and privileges
+
+| Role | Use | Attributes |
+|---|---|---|
+| `postgres` | Local administration only | Superuser. Never used by the app. |
+| `sajo_vts_owner` | Alembic migrations; owns all tables | LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOBYPASSRLS |
+| `sajo_vts_app` | FastAPI runtime | LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOBYPASSRLS |
+
+- `PUBLIC` has no CONNECT on the database and no CREATE on `public`.
+- `sajo_vts_app` gets only `USAGE` on `public` plus DML on tables owned by `sajo_vts_owner`.
+- Existing local role `sajo_app` belongs to another project and is not used by SAJO VTS.
+
+## 2. Tenant isolation with Row-Level Security
+
+Rules:
+
+1. Every tenant-owned table has `tenant_id uuid NOT NULL REFERENCES companies(id)`.
+2. RLS is **enabled and forced** on every tenant-owned table, so even the table owner is
+   filtered when the policy applies to runtime sessions.
+3. The policy compares `tenant_id` with `current_setting('app.tenant_id', true)::uuid`.
+4. The tenant context is set inside the request transaction:
+   `SELECT set_config('app.tenant_id', :tenant_id, true);` (`true` = transaction-local).
+5. On connection return to the pool, transaction-local settings are cleared. The session
+   wrapper runs `RESET app.tenant_id` as a second safety net.
+6. Child tables use **composite foreign keys** `(tenant_id, parent_id)` pointing to a
+   unique `(tenant_id, id)` on the parent. A child row cannot reference another tenant's
+   parent even if application code is wrong.
+7. Platform admin operations use dedicated service functions with their own audit rows.
+   Normal app traffic never runs as `sajo_vts_owner`.
+
+Example policy:
+
+```sql
+ALTER TABLE vehicles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vehicles FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY vehicles_tenant_isolation ON vehicles
+  USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
+  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+```
+
+Membership check happens in FastAPI before setting context. For defense in depth, a
+helper `app_has_membership(tenant_id)` may be added to policies once `memberships` exists.
+
+Automated tests must prove, for every tenant table, that a session with tenant A context
+cannot `SELECT`, `INSERT`, `UPDATE` or `DELETE` tenant B rows.
+
+## 3. Common column conventions
+
+- `id uuid PRIMARY KEY DEFAULT gen_random_uuid()`
+- `tenant_id uuid NOT NULL` on tenant-owned tables
+- `created_at timestamptz NOT NULL DEFAULT now()`
+- `updated_at timestamptz NOT NULL DEFAULT now()` (trigger-managed)
+- `deleted_at timestamptz NULL` for soft deletion of master records
+- Unique business keys are unique per tenant, e.g. `UNIQUE (tenant_id, registration_number)`
+- Nullable columns mean "not reported by the device" — never fill with fake values.
+
+## 4. Table catalog
+
+### 4.1 Identity and tenants
+
+| Table | Purpose / key columns |
+|---|---|
+| `companies` | Tenant root: name, code, email, phone, address, status (`active`, `suspended`, `inactive`), timezone, `deleted_at` |
+| `users` | Global identity: email (unique, citext/lower), password_hash (Argon2id), full_name, phone, is_active, last_login_at, failed_login_count, locked_until |
+| `memberships` | User <-> company link: `tenant_id`, `user_id`, `role_id`, status, invited_by, joined_at. Unique `(tenant_id, user_id)` |
+| `roles` | Role catalog: code, name, description, is_system. Includes the 5 product roles plus custom roles later |
+| `permissions` | Granular permission catalog: code (`vehicles.read`), resource, action, description |
+| `role_permissions` | Role <-> permission mapping. Unique `(role_id, permission_id)` |
+| `user_vehicle_permissions` | Vehicle-level access restriction: `tenant_id`, `membership_id`/`user_id`, `vehicle_id`, access level (`view`, `manage`). Unique per user+vehicle |
+| `company_settings` | One row per company: timezone, distance unit, speed unit, currency, alert defaults, retention overrides |
+| `refresh_tokens` | Hashed refresh tokens: user_id, token_hash, expires_at, revoked_at, replaced_by, ip, user_agent. Supports rotation and revocation |
+
+Notes:
+- `roles`, `permissions`, `role_permissions` can hold global system rows (`tenant_id NULL`)
+  and later tenant-defined roles (`tenant_id` set, RLS policy allows global or own rows).
+- `companies` and `users` have no `tenant_id`; membership-derived policies apply to them
+  (a user sees only companies where they have a membership, except platform admins).
+- Platform super admins are flagged on `users` (`is_platform_admin`) or via a dedicated
+  platform role. Every use is audit-logged.
+
+### 4.2 Fleet
+
+| Table | Purpose / key columns |
+|---|---|
+| `vehicle_categories` | Bus, Car, Van, Other: code, name, icon, default speed limit. Global or tenant rows |
+| `vehicles` | `tenant_id`, registration_number, category_id, manufacturer, model, year, fuel_type, chassis_number, engine_number, registration_expiry, insurance_expiry, fitness_expiry, status, odometer_km, `deleted_at`. Unique `(tenant_id, registration_number)` |
+| `gps_devices` | `tenant_id`, imei (15 digits, unique per tenant and globally in Traccar), protocol, manufacturer, model, firmware_version, sim_number, sim_operator, apn, traccar_device_id (unique), status, last_communication_at, `deleted_at` |
+| `device_assignments` | History of device <-> vehicle links: `tenant_id`, device_id, vehicle_id, assigned_at, unassigned_at, assigned_by, reason. Only one active assignment per device/vehicle (partial unique index) |
+| `device_health` | Periodic snapshots: device_id, recorded_at, online, last_communication_at, battery_voltage, external_power, gps_fix, satellites, signal_strength, raw |
+| `drivers` | `tenant_id`, full_name, phone, licence_number, licence_expiry, status, `deleted_at`. Unique `(tenant_id, licence_number)` |
+| `vehicle_driver_assignments` | `tenant_id`, vehicle_id, driver_id, assigned_from, assigned_to, is_primary, assigned_by. Overlap rules enforced in service layer |
+| `vehicle_documents` | `tenant_id`, vehicle_id, document_type, file_key, expires_at, verified_at (supports "vehicle documents" requirement; access is tenant-scoped) |
+
+### 4.3 Tracking
+
+| Table | Purpose / key columns |
+|---|---|
+| `positions` | Historical GPS positions. **Partitioned monthly by `fix_time`** (range). Columns in section 5 |
+| `current_positions` | Latest valid position per device: `tenant_id`, device_id (PK with tenant), vehicle_id, fix_time, lat/lon, speed, course, ignition, motion, status (`moving`, `stopped`, `offline`, `unknown`), last_received_at, traccar_position_id |
+| `trips` | `tenant_id`, vehicle_id, driver_id, device_id, start_time, end_time, start_position_id, end_position_id, start_address, end_address, distance_km, duration_seconds, moving_seconds, stoppage_seconds, avg_speed_kmh, max_speed_kmh, status (`ongoing`, `completed`, `invalid`), detection_meta jsonb |
+| `trip_points` | `tenant_id`, trip_id, position_id, sequence, fix_time, lat/lon, speed, ignition. Unique `(trip_id, sequence)` |
+| `trip_events` | `tenant_id`, trip_id, event_type (`start`, `end`, `stop`, `overspeed`, `gps_gap`, `ignition_on`, `ignition_off`), occurred_at, position_id, details jsonb |
+| `vehicle_status_history` | `tenant_id`, vehicle_id, status, ignition, speed_kmh, changed_at, position_id, source |
+
+### 4.4 Alerts and notifications
+
+| Table | Purpose / key columns |
+|---|---|
+| `alert_rules` | `tenant_id`, name, alert_type (`overspeed`, `offline`, `ignition_on`, `ignition_off`, `geofence_entry`, `geofence_exit`, `power_disconnect`, `device_online`, `emergency`, `unusual_stoppage`), scope (all vehicles or specific vehicle/geofence), threshold jsonb, severity, is_active, cooldown_seconds |
+| `alerts` | `tenant_id`, vehicle_id, device_id, driver_id, trip_id, rule_id, alert_type, severity, status (`open`, `acknowledged`, `resolved`), occurred_at, position_id, geofence_id, message, details jsonb, acknowledged_by, resolved_by |
+| `notifications` | In-app notifications: `tenant_id`, user_id, alert_id, title, body, read_at, created_at |
+| `notification_templates` | `tenant_id NULL` for system templates, code, channel, subject, body template, language |
+| `notification_delivery_logs` | `tenant_id`, alert_id, notification_id, channel (`in_app`, `email`, `sms`, `whatsapp`), provider, recipient_masked, status (`queued`, `sent`, `delivered`, `failed`, `unknown`), provider_message_id, attempt, sent_at, delivered_at, error_code |
+
+AIS-140 emergency messages to the government backend are handled separately from customer
+notifications. They must never be suppressed or rerouted by customer alert rules.
+
+### 4.5 Geofencing
+
+| Table | Purpose / key columns |
+|---|---|
+| `geofences` | `tenant_id`, name, description, shape (`circle`, `polygon`), center geography(Point), radius_m, geom geography(Polygon), is_active, `deleted_at`, created_by |
+| `geofence_vehicle_assignments` | `tenant_id`, geofence_id, vehicle_id, created_at. Unique `(geofence_id, vehicle_id)` |
+| `geofence_events` | `tenant_id`, geofence_id, vehicle_id, device_id, position_id, event_type (`entry`, `exit`, `dwell`), occurred_at, duration_seconds. Unique on `(geofence_id, vehicle_id, occurred_at, event_type)` to prevent duplicates |
+
+Spatial indexes: GiST on `geofences.geom`, `geofences.center`, `positions.geom`.
+
+### 4.6 Reporting
+
+| Table | Purpose / key columns |
+|---|---|
+| `reports` | `tenant_id`, report_type (`daily_movement`, `trip_history`, `distance`, `idle_time`, `overspeed`, `geofence`, `driver_activity`, `offline_vehicles`, `device_health`, `fleet_utilization`), parameters jsonb, status, requested_by, started_at, completed_at, error_message |
+| `report_schedules` | `tenant_id`, report_type, parameters, cron_expression, timezone, recipients jsonb, is_active, next_run_at, created_by |
+| `report_exports` | `tenant_id`, report_id, format (`pdf`, `xlsx`), file_key (S3/local), file_size, expires_at, download_count |
+
+### 4.7 SaaS
+
+| Table | Purpose / key columns |
+|---|---|
+| `plans` | Platform-wide: code, name, max_vehicles, max_users, max_devices, features jsonb, monthly_price, annual_price, currency (`INR`), is_active |
+| `subscriptions` | `tenant_id`, plan_id, status (`trial`, `active`, `past_due`, `cancelled`, `suspended`), started_at, current_period_start, current_period_end, trial_end, cancelled_at, limits override |
+| `invoices` | `tenant_id`, subscription_id, invoice_number, period_start/end, amount_due, tax_amount, amount_paid, currency, status (`draft`, `issued`, `paid`, `void`), issued_at, due_at, paid_at, line_items jsonb |
+| `payment_transactions` | `tenant_id`, invoice_id, provider, provider_transaction_id, amount, currency, status, method, paid_at, raw_response jsonb (masked) |
+
+### 4.8 Auditing
+
+| Table | Purpose / key columns |
+|---|---|
+| `audit_logs` | `tenant_id` (nullable for platform actions), actor_user_id, action, resource_type, resource_id, before jsonb, after jsonb, ip_address, user_agent, request_id, created_at. Append-only |
+| `login_history` | `tenant_id NULL`, user_id NULL, email_attempted, result (`success`, `failed`), failure_reason, ip_address, user_agent, created_at |
+| `security_events` | `tenant_id NULL`, event_type (rate limit hit, refresh token reuse, RLS violation attempt, permission denial, account lockout), severity, user_id, details jsonb, ip_address, created_at. Append-only |
+
+## 5. `positions` table (partitioned)
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | Part of composite PK with `fix_time` (partition key) |
+| `tenant_id` | uuid NOT NULL | RLS |
+| `device_id` | uuid NOT NULL | Composite FK `(tenant_id, device_id)` -> `gps_devices(tenant_id, id)` |
+| `vehicle_id` | uuid NULL | Vehicle at the time of the fix, when assigned |
+| `traccar_position_id` | bigint NULL | Source ID for idempotency |
+| `source` | text NOT NULL DEFAULT 'traccar' | Origin of data |
+| `fix_time` | timestamptz NOT NULL | Time reported by device/Traccar (UTC) |
+| `received_at` | timestamptz NOT NULL DEFAULT now() | Time SAJO stored it |
+| `latitude` | double precision NOT NULL | CHECK between -90 and 90 |
+| `longitude` | double precision NOT NULL | CHECK between -180 and 180 |
+| `geom` | geography(Point, 4326) | Generated or set from lat/lon; GiST indexed |
+| `speed` | double precision NULL | Normalized km/h; NULL if not reported |
+| `course` | double precision NULL | Degrees 0–359.99 if valid |
+| `altitude` | double precision NULL | Metres |
+| `accuracy` | double precision NULL | Metres, when reported |
+| `ignition` | boolean NULL | NULL = unreported |
+| `motion` | boolean NULL | NULL = unreported |
+| `battery_voltage` | double precision NULL | Volts |
+| `external_power` | boolean NULL | External power present |
+| `attributes` | jsonb NOT NULL DEFAULT '{}' | Raw protocol attributes, minimal filtered set |
+| `created_at` | timestamptz NOT NULL DEFAULT now() | |
+
+Partitioning and retention:
+
+- Monthly range partitions on `fix_time`. A worker creates future partitions ahead of time
+  and drops partitions older than the retention policy (`POSITIONS_RETENTION_DAYS`).
+- Unique `(tenant_id, device_id, traccar_position_id, fix_time)` is enforced per partition
+  for idempotency. Exact duplicate fixes are ignored.
+- Out-of-order handling: historical inserts are accepted when valid; `current_positions`
+  updates only if the new `fix_time` is newer than the stored one.
+- Invalid rows (out-of-range lat/lon, missing fix time, fix time too far in the future) are
+  rejected and logged, never stored as positions.
+
+## 6. Key relationships
+
+```
+companies 1---* memberships *---1 users
+companies 1---* vehicles 1---* device_assignments *---1 gps_devices
+vehicles  1---* vehicle_driver_assignments *---1 drivers
+companies 1---* vehicles 1---* positions (partitioned)
+vehicles  1---* trips 1---* trip_points
+vehicles  1---* alerts *---1 alert_rules
+companies 1---* geofences 1---* geofence_events
+companies 1---* subscriptions *---1 plans 1---* invoices 1---* payment_transactions
+```
+
+Mermaid ER (core tracked subset, matching the supplied diagram):
+
+```mermaid
+erDiagram
+    COMPANIES ||--o{ MEMBERSHIPS : has
+    USERS ||--o{ MEMBERSHIPS : belongs
+    COMPANIES ||--o{ GEOS : geofences
+    COMPANIES ||--o{ GPS_DEVICES : registers
+    COMPANIES ||--o{ VEHICLES : owns
+    COMPANIES ||--o{ ALERTS : receives
+    VEHICLES ||--o{ DEVICE_ASSIGNMENTS : "device assignment"
+    GPS_DEVICES ||--o{ DEVICE_ASSIGNMENTS : assigned
+    VEHICLES ||--o{ POSITIONS : sends
+    VEHICLES ||--o{ TRIPS : completes
+    TRIPS ||--o{ TRIP_POINTS : contains
+    VEHICLES ||--o{ VEHICLE_DRIVER_ASSIGNMENTS : assigned
+    DRIVERS ||--o{ VEHICLE_DRIVER_ASSIGNMENTS : drives
+```
+
+## 7. Indexing strategy
+
+- All tenant tables: index leading with `tenant_id`.
+- `positions`: `(tenant_id, device_id, fix_time DESC)`; GiST on `geom`.
+- `current_positions`: PK `(tenant_id, device_id)`; index `(tenant_id, vehicle_id)`.
+- `trips`: `(tenant_id, vehicle_id, start_time DESC)`; `(tenant_id, status)`.
+- `alerts`: `(tenant_id, status, occurred_at DESC)`; `(tenant_id, vehicle_id, occurred_at DESC)`.
+- `geofence_events`: `(tenant_id, vehicle_id, occurred_at DESC)`.
+- `audit_logs`: `(tenant_id, created_at DESC)`; `(tenant_id, resource_type, resource_id)`.
+- Foreign keys are always indexed.
+
+## 8. Migrations
+
+- Alembic revisions live in `backend/migrations/`.
+- The migration connection uses `DATABASE_URL_MIGRATIONS` (`sajo_vts_owner`).
+- Never edit or delete applied revisions. Add a new revision instead.
+- Phase 1 revision order: extensions -> identity/tenants -> fleet -> tracking partitions ->
+  alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
+  (roles, permissions, categories, plans).
+- RLS policies are created in the same migration as each table, not later.
+
+## 9. Deletion and retention policy
+
+- Master records (vehicles, devices, drivers, geofences, users, companies): soft delete.
+- History (positions, trips, trip_points, alerts, geofence_events, audit_logs): not soft-deleted.
+- Audit and security logs: retained per policy (minimum 180 days to be confirmed).
+- Positions: dropped by partition after `POSITIONS_RETENTION_DAYS`.
+- Company deactivation preserves data; physical purge needs an explicit, audited workflow.
