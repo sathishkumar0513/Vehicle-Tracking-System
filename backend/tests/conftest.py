@@ -34,6 +34,7 @@ OWNER_DSN = _base.test_database_url_migrations.replace("postgresql+psycopg://", 
 
 TRUNCATE_TABLES = (
     "audit_logs, security_events, login_history, refresh_tokens, "
+    "device_health, device_assignments, gps_devices, vehicles, "
     "company_settings, memberships, companies, users"
 )
 

@@ -12,7 +12,7 @@ from app.permissions.catalog import (
     ROLE_PERMISSION_CODES,
 )
 from tests.db_utils import app_connection, app_dsn, fetch_all, fetch_one
-from tests.helpers import bearer, create_company_with_admin, login_ok
+from tests.helpers import bearer, create_company_with_admin, create_vehicle, login_ok, register_device
 
 
 async def _two_companies(client, platform_admin):
@@ -45,6 +45,10 @@ async def test_runtime_role_is_restricted_and_tables_have_rls(client, platform_a
         "login_history",
         "security_events",
         "audit_logs",
+        "vehicles",
+        "gps_devices",
+        "device_assignments",
+        "device_health",
     ]
     rows = fetch_all(
         "SELECT tablename, tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY(%s)",
@@ -254,3 +258,95 @@ async def test_api_cross_tenant_access_is_denied(client, platform_admin):
     users_b = await client.get("/api/v1/users", headers=headers_b)
     assert [row["email"] for row in users_a.json()] == ["rlsa@co.in"]
     assert [row["email"] for row in users_b.json()] == ["rlsb@co.in"]
+
+
+async def test_fleet_tables_use_strict_tenant_rls(client, platform_admin):
+    company_a, company_b, session_a, session_b = await _two_companies(client, platform_admin)
+    a_id, b_id = uuid.UUID(company_a["id"]), uuid.UUID(company_b["id"])
+    user_a_id = uuid.UUID(session_a["user"]["id"])
+
+    vehicle_a = await create_vehicle(client, session_a["access_token"], registration_number="KA01RL0001")
+    vehicle_b = await create_vehicle(client, session_b["access_token"], registration_number="KA01RL0002")
+    device_a = await register_device(client, session_a["access_token"], imei="611111111111111")
+    device_b = await register_device(client, session_b["access_token"], imei="622222222222222")
+
+    # No context: nothing visible in fleet tenant tables.
+    with app_connection() as conn:
+        for table in ("vehicles", "gps_devices", "device_assignments", "device_health"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+        # The category catalog is global and readable.
+        assert conn.execute("SELECT count(*) FROM vehicle_categories").fetchone()[0] == 4
+
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        vehicles = [row[0] for row in conn.execute("SELECT id FROM vehicles").fetchall()]
+        assert vehicles == [uuid.UUID(vehicle_a["id"])]
+        devices = [row[0] for row in conn.execute("SELECT id FROM gps_devices").fetchall()]
+        assert devices == [uuid.UUID(device_a["id"])]
+
+        # Cross-tenant updates affect zero rows.
+        updated_vehicle = conn.execute(
+            "UPDATE vehicles SET status = 'inactive' WHERE id = %s", (uuid.UUID(vehicle_b["id"]),)
+        )
+        assert updated_vehicle.rowcount == 0
+        updated_device = conn.execute(
+            "UPDATE gps_devices SET status = 'faulty' WHERE id = %s", (uuid.UUID(device_b["id"]),)
+        )
+        assert updated_device.rowcount == 0
+
+    # Tenant A cannot create rows for tenant B.
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO vehicles (tenant_id, registration_number, category_id) "
+                "VALUES (%s, 'KA01EVIL1', (SELECT id FROM vehicle_categories WHERE code = 'car'))",
+                (b_id,),
+            )
+
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO gps_devices (tenant_id, imei, protocol) VALUES (%s, '699999999999999', 'gt06')",
+                (b_id,),
+            )
+
+    # Assignment rows for another tenant are blocked by WITH CHECK.
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO device_assignments (tenant_id, device_id, vehicle_id) VALUES (%s, %s, %s)",
+                (b_id, uuid.UUID(device_b["id"]), uuid.UUID(vehicle_b["id"])),
+            )
+
+    # Composite tenant FKs block mixing tenant A's tenant_id with tenant B's device.
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute(
+                "INSERT INTO device_assignments (tenant_id, device_id, vehicle_id) VALUES (%s, %s, %s)",
+                (a_id, uuid.UUID(device_b["id"]), uuid.UUID(vehicle_a["id"])),
+            )
+
+    # and mixing tenant A's tenant_id with tenant B's vehicle.
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute(
+                "INSERT INTO device_assignments (tenant_id, device_id, vehicle_id) VALUES (%s, %s, %s)",
+                (a_id, uuid.UUID(device_a["id"]), uuid.UUID(vehicle_b["id"])),
+            )
+
+    # Health rows for another tenant's device are blocked by RLS / composite FK.
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO device_health (tenant_id, device_id, online) VALUES (%s, %s, true)",
+                (b_id, uuid.UUID(device_b["id"])),
+            )
+
+    # Category catalog is read-only for the runtime role.
+    with app_connection() as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("INSERT INTO vehicle_categories (code, name) VALUES ('ship', 'Ship')")
+
+    # Nothing was modified by the blocked attempts.
+    assert fetch_one("SELECT status FROM vehicles WHERE id = %s", (uuid.UUID(vehicle_b["id"]),)) == ("active",)
+    assert fetch_one("SELECT status FROM gps_devices WHERE id = %s", (uuid.UUID(device_b["id"]),)) == ("active",)
+    assert fetch_one("SELECT count(*) FROM device_assignments") == (0,)

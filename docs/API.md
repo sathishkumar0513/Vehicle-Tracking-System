@@ -5,10 +5,13 @@ WebSocket: `/ws/tracking` (pending).
 
 **Implemented now (Phase 1):** health, `/auth/login`, `/auth/refresh`, `/auth/logout`,
 `/auth/me`, `/companies` (list, create, get, patch, activate, deactivate),
-`/company/settings`, `/users` (list, invite, update, remove) and `/roles`.
-Vehicle-level permissions, drivers, devices, tracking, trips, geofences, alerts, reports and
-subscription endpoints arrive in later increments. Error responses use the shape below;
-validation failures return 422 with `validation_error`.
+`/company/settings`, `/users` (list, invite, update, remove), `/roles`,
+`/vehicle-categories`, `/vehicles` (list, create, get, patch, archive), `/devices`
+(list, register, get, patch), `/devices/{id}/assign`, `/devices/{id}/unassign`,
+`/devices/{id}/assignments` and `/devices/{id}/health`.
+Vehicle documents, vehicle-level user permissions, drivers, Traccar sync, tracking, trips,
+geofences, alerts, reports and subscription endpoints arrive in later increments. Error
+responses use the shape below; validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
 
@@ -105,9 +108,19 @@ the same transaction. Company codes are lowercase slugs (auto-generated when omi
 | POST | `/vehicles` | Create. Validates registration uniqueness per company. |
 | GET | `/vehicles/{id}` | Detail with device, driver and document summaries. |
 | PATCH | `/vehicles/{id}` | Update. |
-| DELETE | `/vehicles/{id}` | Archive (soft delete). Rejected if an active assignment requires cleanup. |
-| GET/POST/DELETE | `/vehicles/{id}/documents` | List/upload/remove documents (validated types and size). |
-| GET | `/vehicle-categories` | List categories. |
+| DELETE | `/vehicles/{id}` | Archive (soft delete). 409 `active_device_assignment` if a device is still assigned. |
+| GET/POST/DELETE | `/vehicles/{id}/documents` | Pending: document upload is not implemented yet. |
+| GET | `/vehicle-categories` | List global categories: `bus`, `car`, `van`, `other`. |
+
+Vehicle behaviour implemented now:
+- Registration numbers are normalized to uppercase without spaces or hyphens (`KA01AB1234`).
+  Uniqueness is per company among non-archived vehicles. Archived vehicles free the number.
+- `category` is a category code (`bus`, `car`, `van`, `other`); unknown codes return 400
+  `invalid_category`. `fuel_type` accepts `petrol`, `diesel`, `cng`, `lpg`, `electric`,
+  `hybrid`, `other`. `status` accepts `active`, `inactive`, `maintenance`.
+- List pagination: `?page=&page_size=&search=&category=&status=`. Response:
+  `{items, total, page, page_size}`. Each item includes `assigned_device` when a GPS device is
+  currently assigned.
 
 ## 7. GPS devices
 
@@ -119,8 +132,20 @@ the same transaction. Company codes are lowercase slugs (auto-generated when omi
 | PATCH | `/devices/{id}` | Update metadata. |
 | POST | `/devices/{id}/assign` | Assign to a vehicle (same tenant only). |
 | POST | `/devices/{id}/unassign` | Close active assignment; keeps history. |
-| GET | `/devices/{id}/assignments` | Assignment history. |
-| GET | `/devices/{id}/health` | Latest and recent health snapshots. |
+| GET | `/devices/{id}/assignments` | Assignment history (active assignment first). |
+| GET | `/devices/{id}/health` | `{latest, recent}` health snapshots (empty until Traccar ingestion). |
+
+Device behaviour implemented now:
+- IMEI must be 15 digits (spaces and hyphens are stripped). IMEI is immutable after
+  registration and unique across active devices on the whole platform; a duplicate returns 409
+  `imei_exists` (including when another company owns it).
+- `protocol` accepts `gt06`, `ais140`, `other`. `status` accepts `active`, `inactive`, `faulty`.
+  Optional fields: manufacturer, model, firmware_version, sim_number, sim_operator, apn.
+- Assign requires `devices.assign`, an active device and an archived-free vehicle. One active
+  device per vehicle and one active vehicle per device (409 `device_already_assigned`,
+  `vehicle_has_device` or `device_not_active`). Unassign returns 204 or 404 `not_assigned`.
+- `traccar_registered` is `false` until the Traccar integration is added in the next increment.
+- Every create, update, assign, unassign and archive writes an `audit_logs` row.
 
 ## 8. Tracking
 

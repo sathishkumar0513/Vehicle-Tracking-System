@@ -51,3 +51,29 @@ async def create_company_with_admin(
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+async def create_vehicle(client: AsyncClient, token: str, **overrides) -> dict:
+    payload: dict[str, object] = {
+        "registration_number": "KA01AB1234",
+        "category": "bus",
+        "manufacturer": "Tata Motors",
+        "model": "Starbus",
+    }
+    payload.update(overrides)
+    response = await client.post("/api/v1/vehicles", json=payload, headers=bearer(token))
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def register_device(client: AsyncClient, token: str, **overrides) -> dict:
+    payload: dict[str, object] = {
+        "imei": "123456789012345",
+        "protocol": "gt06",
+        "manufacturer": "Concox",
+        "model": "GT06N",
+    }
+    payload.update(overrides)
+    response = await client.post("/api/v1/devices", json=payload, headers=bearer(token))
+    assert response.status_code == 201, response.text
+    return response.json()

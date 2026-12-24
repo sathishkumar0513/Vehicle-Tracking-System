@@ -4,8 +4,10 @@ Database: `sajo_vts_db` (PostgreSQL 18, PostGIS required for spatial features).
 Naming: snake_case, plural table names. All primary keys are UUID (`gen_random_uuid()`
 from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 
-> Status: Phase 0 design. Tables and migrations arrive in Phase 1. PostGIS is not yet
-> installed on the local PostgreSQL 18 instance; enable it before geofence work.
+> Status: Phase 1 in progress. Migration `0001_identity_tenancy` (identity, tenancy, roles,
+> RLS) and `0002_fleet` (vehicle categories, vehicles, GPS devices, device assignments,
+> device health, RLS) are applied. PostGIS is not yet installed on the local PostgreSQL 18
+> instance; enable it before geofence work.
 
 ## 1. Roles and privileges
 
@@ -260,7 +262,14 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
-- Migration 0001 is applied and covered by `backend/tests/test_rls.py`.
+- Migrations 0001 and 0002 are applied and covered by `backend/tests/test_rls.py`.
+- `0002_fleet` notes: `vehicles` and `gps_devices` have a global/per-tenant partial unique
+  index on active rows only (archived rows free the registration number or IMEI).
+  `device_assignments` uses a partial unique index to allow only one active assignment per
+  device and per vehicle, and composite `(tenant_id, device_id)` / `(tenant_id, vehicle_id)`
+  foreign keys to `gps_devices` and `vehicles` so cross-tenant links fail at the database.
+  Fleet tables use strict tenant RLS: `tenant_id = app_current_tenant_id()` for all commands.
+  `vehicle_categories` is a global, read-only catalog for the runtime role.
 
 ## 9. Deletion and retention policy
 
