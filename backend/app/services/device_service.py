@@ -10,6 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import api_error
 from app.core.request_meta import RequestMeta
+from app.integrations.traccar.traccar_client import TraccarClient, TraccarError
+from app.integrations.traccar.traccar_devices import ensure_device
+from app.integrations.traccar.traccar_mappers import TraccarMappingError
 from app.models.fleet import DeviceAssignment, GpsDevice, Vehicle, VehicleCategory
 from app.repositories import audit as audit_repo
 from app.repositories import fleet as repo
@@ -32,6 +35,25 @@ def _clean_text(value: str | None) -> str | None:
         return None
     cleaned = value.strip()
     return cleaned or None
+
+
+async def _ensure_traccar_device(
+    traccar_client: TraccarClient | None, *, imei: str
+) -> int | None:
+    """Create or link the Traccar device for an IMEI. Returns None when disabled."""
+    if traccar_client is None:
+        return None
+    try:
+        traccar_device = await ensure_device(
+            traccar_client, imei=imei, name=f"SAJO {imei}"
+        )
+    except (TraccarError, TraccarMappingError):
+        raise api_error(
+            502,
+            "traccar_error",
+            "Could not register the device with the GPS server. Try again later.",
+        ) from None
+    return traccar_device.id
 
 
 def _device_snapshot(device: GpsDevice) -> dict[str, object]:
@@ -122,12 +144,18 @@ async def register_device(
     tenant_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
+    traccar_client: TraccarClient | None = None,
 ) -> DeviceRead:
     existing = await repo.get_device_by_imei(session, payload.imei)
     if existing is not None:
         raise api_error(
             409, "imei_exists", "A GPS device with this IMEI is already registered."
         )
+
+    # Register in Traccar first. If Traccar fails, no local device is stored.
+    # If the local insert then fails, a later registration links the existing
+    # Traccar device by IMEI (see ensure_device).
+    traccar_device_id = await _ensure_traccar_device(traccar_client, imei=payload.imei)
 
     device = GpsDevice(
         tenant_id=tenant_id,
@@ -140,7 +168,7 @@ async def register_device(
         sim_operator=_clean_text(payload.sim_operator),
         apn=_clean_text(payload.apn),
         status=payload.status,
-        traccar_device_id=None,
+        traccar_device_id=traccar_device_id,
     )
     session.add(device)
     try:
@@ -164,6 +192,57 @@ async def register_device(
         meta=meta,
     )
     return _to_read(device)
+
+
+async def sync_device_to_traccar(
+    session: AsyncSession,
+    device_id: uuid.UUID,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    meta: RequestMeta,
+    traccar_client: TraccarClient | None,
+) -> DeviceRead:
+    """Link an existing local device to Traccar (create or reuse by IMEI)."""
+    if traccar_client is None:
+        raise api_error(
+            503,
+            "traccar_disabled",
+            "Traccar integration is not enabled on this server.",
+        )
+    device = await repo.get_device(session, device_id)
+    if device is None:
+        raise api_error(404, "not_found", "GPS device not found.")
+
+    active = await repo.get_active_vehicles_for_devices(session, [device.id])
+    assignment, vehicle, category = active.get(device.id, (None, None, None))
+    if device.traccar_device_id is not None:
+        return _to_read(device, assignment, vehicle, category)
+
+    traccar_device_id = await _ensure_traccar_device(traccar_client, imei=device.imei)
+    device.traccar_device_id = traccar_device_id
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise api_error(
+            409,
+            "traccar_device_conflict",
+            "This Traccar device is already linked to another GPS device.",
+        ) from None
+    await session.refresh(device)
+
+    await audit_repo.add_audit_log(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="device.traccar_sync",
+        resource_type="device",
+        resource_id=str(device.id),
+        after={"traccar_device_id": traccar_device_id, "imei": device.imei},
+        meta=meta,
+    )
+    return _to_read(device, assignment, vehicle, category)
 
 
 async def update_device(

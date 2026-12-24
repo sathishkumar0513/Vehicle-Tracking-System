@@ -14,6 +14,7 @@ from app.core.db import apply_db_context, get_db
 from app.core.errors import api_error
 from app.core.request_meta import RequestMeta, get_request_meta
 from app.core.security import TokenError, decode_access_token
+from app.integrations.traccar.traccar_client import TraccarClient, get_shared_client
 from app.repositories import identity as repo
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -33,6 +34,13 @@ class Principal:
 
 def get_meta(meta: RequestMeta = Depends(get_request_meta)) -> RequestMeta:
     return meta
+
+
+async def get_traccar_client_dep() -> TraccarClient | None:
+    """Server-side Traccar client when TRACCAR_ENABLED is true, else None."""
+    if not get_settings().traccar_enabled:
+        return None
+    return get_shared_client()
 
 
 async def get_principal(

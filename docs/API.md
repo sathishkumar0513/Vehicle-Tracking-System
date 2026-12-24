@@ -8,7 +8,7 @@ WebSocket: `/ws/tracking` (pending).
 `/company/settings`, `/users` (list, invite, update, remove), `/roles`,
 `/vehicle-categories`, `/vehicles` (list, create, get, patch, archive), `/devices`
 (list, register, get, patch), `/devices/{id}/assign`, `/devices/{id}/unassign`,
-`/devices/{id}/assignments` and `/devices/{id}/health`.
+`/devices/{id}/assignments`, `/devices/{id}/health` and `/devices/{id}/sync`.
 Vehicle documents, vehicle-level user permissions, drivers, Traccar sync, tracking, trips,
 geofences, alerts, reports and subscription endpoints arrive in later increments. Error
 responses use the shape below; validation failures return 422 with `validation_error`.
@@ -133,7 +133,8 @@ Vehicle behaviour implemented now:
 | POST | `/devices/{id}/assign` | Assign to a vehicle (same tenant only). |
 | POST | `/devices/{id}/unassign` | Close active assignment; keeps history. |
 | GET | `/devices/{id}/assignments` | Assignment history (active assignment first). |
-| GET | `/devices/{id}/health` | `{latest, recent}` health snapshots (empty until Traccar ingestion). |
+| GET | `/devices/{id}/health` | `{latest, recent}` health snapshots (still empty; health snapshot ingestion is pending). |
+| POST | `/devices/{id}/sync` | `devices.manage`: link an existing local device to Traccar (create or reuse by IMEI). |
 
 Device behaviour implemented now:
 - IMEI must be 15 digits (spaces and hyphens are stripped). IMEI is immutable after
@@ -144,8 +145,19 @@ Device behaviour implemented now:
 - Assign requires `devices.assign`, an active device and an archived-free vehicle. One active
   device per vehicle and one active vehicle per device (409 `device_already_assigned`,
   `vehicle_has_device` or `device_not_active`). Unassign returns 204 or 404 `not_assigned`.
-- `traccar_registered` is `false` until the Traccar integration is added in the next increment.
-- Every create, update, assign, unassign and archive writes an `audit_logs` row.
+- Traccar registration: when `TRACCAR_ENABLED=true`, `POST /devices` creates the Traccar
+  device (`name = "SAJO <imei>"`, `uniqueId = imei`) before saving locally and stores
+  `traccar_device_id`. If Traccar returns a duplicate IMEI (409, or 400 mentioning
+  "unique"), the existing Traccar device is looked up and linked. If Traccar fails or
+  rejects credentials, the API returns 502 `traccar_error` and stores no local device.
+  When `TRACCAR_ENABLED=false`, registration stays local and `traccar_registered` is `false`.
+- `POST /devices/{id}/sync` creates or links the Traccar device for an existing local
+  device (needs `devices.manage`). Returns 503 `traccar_disabled` when the integration is
+  off, 502 `traccar_error` on Traccar failure, 409 `traccar_device_conflict` if the Traccar
+  device is already linked to another local device. Calling it again returns the device
+  without a second Traccar call. Each link writes a `device.traccar_sync` audit row.
+- Every create, update, assign, unassign, archive and successful Traccar sync writes an
+  `audit_logs` row.
 
 ## 8. Tracking
 

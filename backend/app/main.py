@@ -19,6 +19,8 @@ def _check_production_secrets(settings: Settings) -> None:
         raise RuntimeError("JWT_SECRET_KEY must be a strong random value in production.")
     if not settings.traccar_admin_email or "change-me" in settings.traccar_admin_password:
         raise RuntimeError("Traccar admin credentials must be configured in production.")
+    if not settings.traccar_enabled:
+        raise RuntimeError("TRACCAR_ENABLED must be true in production.")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

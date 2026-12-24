@@ -33,7 +33,7 @@ Deployment steps (Docker, once Docker Desktop is installed):
 
 ## 3. Integration module
 
-Location: `backend/app/integrations/traccar/` (created as an empty package in Phase 0).
+Location: `backend/app/integrations/traccar/` (implemented in Phase 1; tested with mocked HTTP and WebSocket only).
 
 | File | Responsibility |
 |---|---|
@@ -57,6 +57,46 @@ Integration rules:
 - Auth errors (401/403) refresh the Traccar session token, then retry once; repeated failure
   raises an integration alert.
 
+### Implemented now (mock-tested)
+
+- `traccar_client.py`: session login via `POST /api/session` (cookie reused), timeout,
+  bounded retries with exponential backoff (default 3 retries, 0.5 s base), one re-login
+  after 401/403, `409` mapped to a conflict error. Logs and errors never include
+  credentials.
+- `traccar_devices.py`: create by IMEI (`uniqueId`), list, find by IMEI, and
+  `ensure_device` which reuses an existing Traccar device when create reports a duplicate
+  (409 or 400 mentioning "unique"). `POST /devices` calls this before saving locally when
+  `TRACCAR_ENABLED=true`; `POST /devices/{id}/sync` links older local devices.
+- `traccar_mappers.py`: pure functions for devices and positions (knots to km/h, strict
+  booleans, NULL for missing or untrusted telemetry, coordinate/range/future-time checks).
+- `traccar_websocket.py` + `app/workers/traccar_consumer.py`: one server-side WebSocket
+  consumer using the Traccar session cookie. Position messages go to the ingestion
+  service; event messages are ignored until event processing is added. Reconnects use
+  exponential backoff (base 1 s, max 60 s by default). Run from `backend/`:
+  `.venv/Scripts/python -m app.workers.traccar_consumer` (needs `TRACCAR_ENABLED=true` and
+  Traccar credentials).
+- `traccar_positions.py` / `traccar_reports.py`: position and trip-report queries for later
+  reconciliation use.
+- Ingestion (`app/services/ingestion_service.py`): resolves the device by Traccar device ID,
+  then by IMEI through two `SECURITY DEFINER` SQL functions (migration 0003); switches the
+  session to the mapped tenant RLS context; stores the position (`ON CONFLICT DO NOTHING`);
+  updates `gps_devices.last_communication_at`; upserts `current_positions` only when the
+  fix is newer. Unknown devices are written to `security_events`
+  (`traccar_unknown_device`) and ignored. Inactive or faulty devices are rejected.
+- Movement status rule: `moving` when motion is true or reported speed > 3 km/h; `stopped`
+  when a speed is reported at or below 3 km/h, or motion/ignition is false; otherwise
+  `unknown`. `offline` is not set by ingestion yet.
+- Attribute mapping: `ignition`, `motion` and `power` (external power) only when Traccar
+  sends a real boolean; `batteryVoltage` only when a non-negative number. `attributes` JSON
+  keeps only bounded scalar values (max 64 keys, strings cut to 200 characters; nested
+  objects and lists are dropped). Missing values stay NULL.
+- Unknown-device security events are written once per received position; throttling of
+  repeated unknown devices is pending.
+
+Still pending: reconnect backfill, device health snapshots, event processing, REST event
+report, Redis live fan-out, browser WebSocket gateway, partition maintenance worker. None
+of this has been run against a real Traccar server (Traccar is not installed locally).
+
 ## 4. Position ingestion rules
 
 Incoming Traccar position -> `TraccarPositionMapper` -> validation -> storage.
@@ -67,8 +107,9 @@ Validation:
 |---|---|
 | Latitude in [-90, 90] and longitude in [-180, 180], both present | Else reject and log |
 | `fix_time` present and not in the future beyond a small clock skew (e.g. 5 min) | Else reject and log |
-| Device known and assigned to a SAJO tenant | Else log unknown device and ignore |
-| `speed` normalised to km/h; negative speed rejected | Store NULL if absent |
+| Device known and active (not archived, status `active`) | Unknown: log `traccar_unknown_device` and ignore. Inactive/faulty: reject |
+| Traccar position `id` present (positive integer) | Else reject and log |
+| `speed` normalised from knots to km/h; negative or non-numeric speed stored as NULL | Never fabricate |
 | `course` 0–359.99; outside range stored as NULL | Never fabricate |
 | `ignition`/`motion`/`battery`/`external_power` | Store only when Traccar reports them, else NULL |
 | `accuracy` | Store when reported |

@@ -11,11 +11,13 @@ from app.api.deps import (
     Principal,
     ensure_tenant,
     get_meta,
+    get_traccar_client_dep,
     require_permission,
 )
 from app.core.db import get_db
 from app.core.errors import api_error
 from app.core.request_meta import RequestMeta
+from app.integrations.traccar.traccar_client import TraccarClient
 from app.schemas.common import Page
 from app.schemas.device import (
     DEVICE_STATUSES,
@@ -66,6 +68,7 @@ async def register_device(
     principal: Principal = Depends(require_permission("devices.manage")),
     session: AsyncSession = Depends(get_db),
     meta: RequestMeta = Depends(get_meta),
+    traccar_client: TraccarClient | None = Depends(get_traccar_client_dep),
 ) -> DeviceRead:
     tenant_id = ensure_tenant(principal)
     return await device_service.register_device(
@@ -74,6 +77,26 @@ async def register_device(
         tenant_id=tenant_id,
         actor_user_id=principal.user_id,
         meta=meta,
+        traccar_client=traccar_client,
+    )
+
+
+@router.post("/{device_id}/sync", response_model=DeviceRead)
+async def sync_device(
+    device_id: uuid.UUID,
+    principal: Principal = Depends(require_permission("devices.manage")),
+    session: AsyncSession = Depends(get_db),
+    meta: RequestMeta = Depends(get_meta),
+    traccar_client: TraccarClient | None = Depends(get_traccar_client_dep),
+) -> DeviceRead:
+    tenant_id = ensure_tenant(principal)
+    return await device_service.sync_device_to_traccar(
+        session,
+        device_id,
+        tenant_id=tenant_id,
+        actor_user_id=principal.user_id,
+        meta=meta,
+        traccar_client=traccar_client,
     )
 
 

@@ -34,11 +34,17 @@ class Settings(BaseSettings):
     test_database_url_migrations: str = ""
     redis_url: str = "redis://127.0.0.1:6379/0"
 
+    traccar_enabled: bool = False
     traccar_base_url: str = "http://127.0.0.1:8082"
     traccar_ws_url: str = "ws://127.0.0.1:8082/api/socket"
     traccar_admin_email: str = ""
     traccar_admin_password: str = ""
     traccar_api_timeout_seconds: int = 10
+    traccar_client_retries: int = 3
+    traccar_client_backoff_seconds: float = 0.5
+    traccar_ws_backoff_base_seconds: float = 1.0
+    traccar_ws_backoff_max_seconds: float = 60.0
+    position_future_skew_seconds: int = 300
 
     jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"

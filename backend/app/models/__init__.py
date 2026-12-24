@@ -19,18 +19,21 @@ from app.models.identity import (
     RolePermission,
     User,
 )
+from app.models.tracking import CurrentPosition, Position
 
 __all__ = [
     "AuditLog",
     "Base",
     "Company",
     "CompanySetting",
+    "CurrentPosition",
     "DeviceAssignment",
     "DeviceHealth",
     "GpsDevice",
     "LoginHistory",
     "Membership",
     "Permission",
+    "Position",
     "RefreshToken",
     "Role",
     "RolePermission",

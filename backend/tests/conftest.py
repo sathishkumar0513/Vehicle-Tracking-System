@@ -28,12 +28,15 @@ os.environ["DATABASE_URL"] = _base.test_database_url
 os.environ["DATABASE_URL_MIGRATIONS"] = _base.test_database_url_migrations
 os.environ["APP_ENV"] = "test"
 os.environ["LOGIN_RATE_LIMIT_PER_MINUTE"] = "1000"
+# Tests must never call a real Traccar server, even if the local .env enables it.
+os.environ["TRACCAR_ENABLED"] = "false"
 get_settings.cache_clear()
 
 OWNER_DSN = _base.test_database_url_migrations.replace("postgresql+psycopg://", "postgresql://", 1)
 
 TRUNCATE_TABLES = (
     "audit_logs, security_events, login_history, refresh_tokens, "
+    "current_positions, positions, "
     "device_health, device_assignments, gps_devices, vehicles, "
     "company_settings, memberships, companies, users"
 )
@@ -60,6 +63,14 @@ def clean_tables(migrate_test_database):
 
     login_limiter.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides():
+    yield
+    from app.main import app
+
+    app.dependency_overrides.clear()
 
 
 @pytest_asyncio.fixture

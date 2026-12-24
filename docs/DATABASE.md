@@ -4,10 +4,11 @@ Database: `sajo_vts_db` (PostgreSQL 18, PostGIS required for spatial features).
 Naming: snake_case, plural table names. All primary keys are UUID (`gen_random_uuid()`
 from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 
-> Status: Phase 1 in progress. Migration `0001_identity_tenancy` (identity, tenancy, roles,
-> RLS) and `0002_fleet` (vehicle categories, vehicles, GPS devices, device assignments,
-> device health, RLS) are applied. PostGIS is not yet installed on the local PostgreSQL 18
-> instance; enable it before geofence work.
+> Status: Phase 1 in progress. Migrations `0001_identity_tenancy` (identity, tenancy, roles,
+> RLS), `0002_fleet` (vehicle categories, vehicles, GPS devices, device assignments,
+> device health, RLS) and `0003_tracking` (partitioned positions, current positions,
+> device mapping functions, RLS) are applied. PostGIS is not yet installed on the local
+> PostgreSQL 18 instance; enable it before geofence work.
 
 ## 1. Roles and privileges
 
@@ -181,13 +182,13 @@ Spatial indexes: GiST on `geofences.geom`, `geofences.center`, `positions.geom`.
 | `tenant_id` | uuid NOT NULL | RLS |
 | `device_id` | uuid NOT NULL | Composite FK `(tenant_id, device_id)` -> `gps_devices(tenant_id, id)` |
 | `vehicle_id` | uuid NULL | Vehicle at the time of the fix, when assigned |
-| `traccar_position_id` | bigint NULL | Source ID for idempotency |
+| `traccar_position_id` | bigint NOT NULL | Traccar position ID (required); used for idempotency |
 | `source` | text NOT NULL DEFAULT 'traccar' | Origin of data |
 | `fix_time` | timestamptz NOT NULL | Time reported by device/Traccar (UTC) |
 | `received_at` | timestamptz NOT NULL DEFAULT now() | Time SAJO stored it |
 | `latitude` | double precision NOT NULL | CHECK between -90 and 90 |
 | `longitude` | double precision NOT NULL | CHECK between -180 and 180 |
-| `geom` | geography(Point, 4326) | Generated or set from lat/lon; GiST indexed |
+| `geom` | geography(Point, 4326) | Deferred until PostGIS is installed; lat/lon are stored now |
 | `speed` | double precision NULL | Normalized km/h; NULL if not reported |
 | `course` | double precision NULL | Degrees 0–359.99 if valid |
 | `altitude` | double precision NULL | Metres |
@@ -201,8 +202,11 @@ Spatial indexes: GiST on `geofences.geom`, `geofences.center`, `positions.geom`.
 
 Partitioning and retention:
 
-- Monthly range partitions on `fix_time`. A worker creates future partitions ahead of time
-  and drops partitions older than the retention policy (`POSITIONS_RETENTION_DAYS`).
+- Monthly range partitions on `fix_time`. Migration `0003_tracking` creates partitions for
+  the previous month, the current month and the next two months, plus a `positions_default`
+  partition so an unexpected date does not fail ingestion. A maintenance worker that
+  creates future partitions (splitting the default partition first) and drops expired
+  partitions is still pending.
 - Unique `(tenant_id, device_id, traccar_position_id, fix_time)` is enforced per partition
   for idempotency. Exact duplicate fixes are ignored.
 - Out-of-order handling: historical inserts are accepted when valid; `current_positions`
@@ -262,7 +266,9 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
-- Migrations 0001 and 0002 are applied and covered by `backend/tests/test_rls.py`.
+- Migrations 0001, 0002 and 0003 are applied. RLS coverage lives in
+  `backend/tests/test_rls.py`; position and current-position isolation is covered in
+  `backend/tests/test_ingestion.py`.
 - `0002_fleet` notes: `vehicles` and `gps_devices` have a global/per-tenant partial unique
   index on active rows only (archived rows free the registration number or IMEI).
   `device_assignments` uses a partial unique index to allow only one active assignment per
@@ -270,6 +276,17 @@ erDiagram
   foreign keys to `gps_devices` and `vehicles` so cross-tenant links fail at the database.
   Fleet tables use strict tenant RLS: `tenant_id = app_current_tenant_id()` for all commands.
   `vehicle_categories` is a global, read-only catalog for the runtime role.
+- `0003_tracking` notes: `positions` is range-partitioned by `fix_time` (PK `(id, fix_time)`,
+  unique `(tenant_id, device_id, traccar_position_id, fix_time)` for deduplication) and
+  `current_positions` has PK `(tenant_id, device_id)`. Both use strict tenant RLS and
+  composite tenant FKs; `positions.vehicle_id` / `current_positions.vehicle_id` are NULL
+  when the device is not assigned. Two `SECURITY DEFINER` functions owned by the migration
+  owner map a Traccar device ID or IMEI to `(device_id, tenant_id, device_status)` for the
+  ingestion worker, which has no tenant context while reading Traccar. They filter archived
+  devices and expose no other columns. `EXECUTE` is revoked from `PUBLIC` and granted only
+  to `sajo_vts_app`. RLS is enabled on the `positions` parent and on every partition
+  (including `positions_default`), so direct partition reads are also tenant-filtered.
+  Any partition added later must enable RLS and add the same tenant policy.
 
 ## 9. Deletion and retention policy
 
