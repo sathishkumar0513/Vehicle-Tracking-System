@@ -9,10 +9,11 @@ WebSocket: `/ws/tracking` (implemented).
 `/vehicle-categories`, `/vehicles` (list, create, get, patch, archive), `/devices`
 (list, register, get, patch), `/devices/{id}/assign`, `/devices/{id}/unassign`,
 `/devices/{id}/assignments`, `/devices/{id}/health`, `/devices/{id}/sync`,
-`/tracking/current`, `/tracking/positions`, `/tracking/route` and the WebSocket
-`/ws/tracking`.
-Vehicle documents, vehicle-level user permissions, drivers, trips, geofences, alerts,
-reports and subscription endpoints arrive in later increments. Error responses use the
+`/tracking/current`, `/tracking/positions`, `/tracking/route`, `/tracking/trips`,
+`/trips`, `/trips/{id}` and the WebSocket `/ws/tracking`.
+Vehicle documents, vehicle-level user permissions, drivers, geofences, alerts,
+reports and subscription endpoints arrive in later increments. Trip driver, start/end
+addresses, stop/overspeed/ignition events and per-company trip settings are pending. Error responses use the
 shape below; validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
@@ -170,7 +171,7 @@ Device behaviour implemented now:
 | GET | `/tracking/current` | Implemented | Latest positions per active vehicle. |
 | GET | `/tracking/positions` | Implemented | Historical positions (`vehicle_id` or `device_id`, `from`, `to`, pagination). |
 | GET | `/tracking/route` | Implemented | Simplified route polyline for one vehicle and time range. |
-| GET | `/tracking/trips` | Pending | Trip list (alias of `/trips`). |
+| GET | `/tracking/trips` | Implemented | Trip list. Same handler, filters and response as `/trips`. |
 | WS | `/ws/tracking` | Implemented | Live position updates. See section 13. |
 
 Tracking behaviour implemented now:
@@ -197,7 +198,9 @@ Tracking behaviour implemented now:
   points}`. Consecutive duplicate coordinates are removed, then the line is simplified
   with Douglas-Peucker (10 m tolerance). Points are oldest first and contain
   `{fix_time, latitude, longitude, speed_kmh, course, ignition}`. GPS gaps are not filled;
-  straight lines between stored fixes may cross a gap until trip detection adds gap handling.
+  straight lines between stored fixes may cross a gap. Trips record a `gps_gap` event and
+  do not add distance across a gap.
+- `/tracking/trips` is an alias of `/trips` (same filters, pagination and response).
 - Current positions follow assignment changes: assigning a device attaches its latest
   position to the new vehicle; unassigning removes the vehicle link. Historical positions
   keep the vehicle that was assigned at the time of the fix.
@@ -205,19 +208,53 @@ Tracking behaviour implemented now:
 
 ## 9. Trips, drivers, geofences
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/trips` | List trips with filters. |
-| GET | `/trips/{id}` | Trip detail with points and events. |
-| GET | `/drivers` | List drivers. |
-| POST | `/drivers` | Create driver. |
-| GET/PATCH/DELETE | `/drivers/{id}` | Detail, update, archive. |
-| POST | `/drivers/{id}/assign` | Assign driver to vehicle. |
-| GET | `/geofences` | List geofences. |
-| POST | `/geofences` | Create circular or polygon geofence. |
-| PATCH | `/geofences/{id}` | Update shape or assignment. |
-| DELETE | `/geofences/{id}` | Soft delete. |
-| GET | `/geofences/{id}/events` | Entry/exit history. |
+| Method | Path | Status | Purpose |
+|---|---|---|---|
+| GET | `/trips` | Implemented | List trips with filters. |
+| GET | `/trips/{id}` | Implemented | Trip detail with points and events. |
+| GET | `/drivers` | Pending | List drivers. |
+| POST | `/drivers` | Pending | Create driver. |
+| GET/PATCH/DELETE | `/drivers/{id}` | Pending | Detail, update, archive. |
+| POST | `/drivers/{id}/assign` | Pending | Assign driver to vehicle. |
+| GET | `/geofences` | Pending | List geofences. |
+| POST | `/geofences` | Pending | Create circular or polygon geofence. |
+| PATCH | `/geofences/{id}` | Pending | Update shape or assignment. |
+| DELETE | `/geofences/{id}` | Pending | Soft delete. |
+| GET | `/geofences/{id}/events` | Pending | Entry/exit history. |
+
+Trip behaviour implemented now:
+- Both trip routes need `trips.read`. Every company role has it. A platform admin has only
+  platform permissions, so these routes return 403 `forbidden` without a company
+  membership. Unknown, other-company or deleted trips return 404 `not_found`.
+- `GET /trips`: filters are `vehicle_id`, `status` (`ongoing`, `completed`, `invalid`,
+  case-insensitive), and `from`/`to` on `start_time` (inclusive; naive datetimes are UTC).
+  `from` and `to` are optional. An invalid status returns 400 `invalid_status`. `to` must be
+  later than `from`, else 400 `invalid_time_range`. Unknown or other-company `vehicle_id`
+  returns 404; archived vehicles keep their trips and are accepted as a filter. Pagination
+  uses `page` (default 1) and `page_size` (default 25, max 100). Newest `start_time` first.
+  Response is `{items, total, page, page_size}`.
+- Each list item has `{id, vehicle_id, registration_number, device_id, status, start_time,
+  end_time, start_position_id, end_position_id, start_address, end_address, distance_km,
+  duration_seconds, moving_seconds, stoppage_seconds, avg_speed_kmh, max_speed_kmh,
+  created_at, updated_at}`. `end_*`, duration and speeds are `null` while a trip is ongoing.
+- `GET /trips/{id}` returns the same fields plus `points` (oldest first: `{id, sequence,
+  position_id, fix_time, latitude, longitude, speed_kmh, ignition}`) and `events` (`{id,
+  event_type, occurred_at, position_id, details}`).
+- Detection rules (fixed in code for Phase 1): a trip starts on ignition ON, speed above
+  3 km/h, or reported motion. It ends on ignition OFF (`ignition_off`), or after the
+  vehicle stays stationary (speed at or below 1 km/h or motion false) for 5 minutes
+  (`stopped`). Unassigning the device closes the ongoing trip with `device_unassigned`.
+- A fix gap above 5 minutes, or a jump implying more than 200 km/h, closes the trip with
+  reason `gps_gap`, adds a `gps_gap` event to that trip and lets the next qualifying fix
+  start a new trip. No distance is added across the gap.
+- Distance is the sum of great-circle segments between consecutive fixes. Moving time
+  counts intervals where the previous fix speed was above 3 km/h; all other intervals are
+  stoppage. `avg_speed_kmh` is distance divided by moving time; `max_speed_kmh` is the
+  highest reported fix speed. Trips shorter than 0.2 km get status `invalid`.
+- Trip detection runs inside the position ingestion transaction. Only newer fixes of an
+  assigned device are processed; unassigned devices create no trips.
+- Pending: `driver_id`, start/end addresses, `stop`/`overspeed`/`ignition_on`/
+  `ignition_off` events, and per-company detection thresholds.
 
 ## 10. Alerts and notifications
 

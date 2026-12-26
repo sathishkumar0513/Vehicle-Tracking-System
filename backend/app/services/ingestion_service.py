@@ -30,6 +30,7 @@ from app.integrations.traccar.traccar_mappers import (
 from app.models.fleet import DeviceAssignment, GpsDevice
 from app.models.tracking import CurrentPosition, Position
 from app.repositories import audit as audit_repo
+from app.services import trip_service
 
 logger = logging.getLogger(__name__)
 
@@ -236,13 +237,31 @@ async def _ingest(
         where=CurrentPosition.__table__.c.fix_time < excluded.fix_time,
     ).returning(CurrentPosition.__table__.c.device_id)
     updated_device_id = await session.scalar(upsert_current)
+    current_updated = updated_device_id is not None
+
+    # Only newer fixes of an assigned device feed trip detection, so trip
+    # points stay in time order and unassigned fixes are not attributed.
+    if current_updated and vehicle_id is not None:
+        await trip_service.process_position(
+            session,
+            tenant_id=tenant_id,
+            vehicle_id=vehicle_id,
+            device_id=device_id,
+            position_id=position_id,
+            fix_time=mapped.fix_time,
+            latitude=mapped.latitude,
+            longitude=mapped.longitude,
+            speed_kmh=mapped.speed_kmh,
+            ignition=mapped.ignition,
+            motion=mapped.motion,
+        )
 
     return IngestionResult(
         status="ingested",
         tenant_id=tenant_id,
         device_id=device_id,
         position_id=position_id,
-        current_updated=updated_device_id is not None,
+        current_updated=current_updated,
     )
 
 

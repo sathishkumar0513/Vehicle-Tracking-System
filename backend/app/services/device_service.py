@@ -18,6 +18,7 @@ from app.models.fleet import DeviceAssignment, GpsDevice, Vehicle, VehicleCatego
 from app.models.tracking import CurrentPosition
 from app.repositories import audit as audit_repo
 from app.repositories import fleet as repo
+from app.services import trip_service
 from app.schemas.common import Page
 from app.schemas.device import (
     AssignedVehicleSummary,
@@ -398,6 +399,11 @@ async def unassign_device(
     assignment.unassigned_at = now
     assignment.unassigned_by = actor_user_id
     await session.flush()
+
+    # The vehicle has no device anymore, so its ongoing trip must end here.
+    await trip_service.close_ongoing_trip_for_vehicle(
+        session, tenant_id=tenant_id, vehicle_id=assignment.vehicle_id
+    )
 
     # The device's latest position no longer belongs to a vehicle.
     current_positions = CurrentPosition.__table__

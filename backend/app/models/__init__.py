@@ -20,6 +20,7 @@ from app.models.identity import (
     User,
 )
 from app.models.tracking import CurrentPosition, Position
+from app.models.trips import Trip, TripEvent, TripPoint
 
 __all__ = [
     "AuditLog",
@@ -38,6 +39,9 @@ __all__ = [
     "Role",
     "RolePermission",
     "SecurityEvent",
+    "Trip",
+    "TripEvent",
+    "TripPoint",
     "User",
     "Vehicle",
     "VehicleCategory",

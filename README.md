@@ -53,7 +53,8 @@ Phase 1 backend endpoints: `/api/v1/auth/login`, `/auth/refresh`, `/auth/logout`
 (list, create, get, patch, archive), `/devices` (list, register, get, patch),
 `/devices/{id}/assign`, `/devices/{id}/unassign`, `/devices/{id}/assignments`,
 `/devices/{id}/health`, `/devices/{id}/sync`, `/tracking/current`, `/tracking/positions`,
-`/tracking/route`, and WebSocket `/ws/tracking` for live position updates.
+`/tracking/route`, `/tracking/trips`, `/trips`, `/trips/{id}`, and WebSocket `/ws/tracking`
+for live position updates.
 
 Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
 - Device registration creates or links the Traccar device by IMEI when `TRACCAR_ENABLED=true`.
@@ -62,6 +63,9 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   WebSocket consumer and stores positions and current positions. The browser WebSocket
   `/ws/tracking` sends current positions for subscribed tenant vehicles. Live map UI, event
   processing and alerts are pending.
+- Trip detection runs inside position ingestion. It creates `trips`, `trip_points` and
+  `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
+  `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
 
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 
@@ -107,7 +111,7 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs and live tracking WebSocket done; live map UI, trips and alerts pending |
+| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection and trip read APIs done; live map UI and alerts pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |

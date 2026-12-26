@@ -51,6 +51,9 @@ async def test_runtime_role_is_restricted_and_tables_have_rls(client, platform_a
         "device_health",
         "positions",
         "current_positions",
+        "trips",
+        "trip_points",
+        "trip_events",
     ]
     rows = fetch_all(
         "SELECT tablename, tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY(%s)",

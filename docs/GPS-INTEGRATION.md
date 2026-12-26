@@ -86,6 +86,9 @@ Integration rules:
 - Movement status rule: `moving` when motion is true or reported speed > 3 km/h; `stopped`
   when a speed is reported at or below 3 km/h, or motion/ignition is false; otherwise
   `unknown`. `offline` is not set by ingestion yet.
+- Trip detection (`app/services/trip_service.py`) runs inside the ingestion transaction
+  for newer fixes of an assigned device and stores the result in `trips`, `trip_points`
+  and `trip_events`. See section 8 for the implemented rules.
 - Attribute mapping: `ignition`, `motion` and `power` (external power) only when Traccar
   sends a real boolean; `batteryVoltage` only when a non-negative number. `attributes` JSON
   keeps only bounded scalar values (max 64 keys, strings cut to 200 characters; nested
@@ -186,22 +189,41 @@ FastAPI WebSocket gateway forwards it instead of polling `current_positions`.
   positions. No fake positions are produced.
 - `alert` and `vehicle_status` WebSocket messages are pending with alerts and offline marking.
 
-## 8. Trip detection (Phase 1 design)
+## 8. Trip detection (implemented, fixed thresholds)
 
-Configurable settings (per company, with sensible defaults):
+Trip detection runs in `app/services/trip_service.py`, inside the position ingestion
+transaction, for each newer fix of an assigned device. State between fixes is stored in
+`trips.detection_meta`, so no extra process, Redis or Celery worker is needed in Phase 1.
+Thresholds are fixed in code for now (per-company settings are pending):
 
-| Setting | Default (proposed) |
+| Rule | Implemented value |
 |---|---|
-| Ignition/motion based start | Ignition ON or motion above 3 km/h for 60 s |
-| Trip end | Ignition OFF or speed 0 for 5 min |
-| GPS gap | Gap > 5 min or jump implies speed > 200 km/h |
-| Minimum trip distance | 0.2 km |
-| Stoppage threshold | Speed < 2 km/h for 2 min |
+| Trip start | Ignition ON, or speed above 3 km/h, or reported motion |
+| Trip end | Ignition OFF (`ignition_off`), or stationary for 5 min (`stopped`) |
+| Stationary | Speed at or below 1 km/h, or motion false, for 300 s |
+| GPS gap | Fix gap above 300 s, or implied speed above 200 km/h |
+| Minimum trip distance | 0.2 km; shorter trips get status `invalid` |
+| Unassign | Closes the ongoing trip with reason `device_unassigned` |
 
-Gap rule: when a GPS gap is detected, do not draw a straight line and do not add the
-straight-line distance unless the implied speed is physically plausible. Split the trip or
-mark a `gps_gap` event. Trip points keep only valid fixes. Average speed = distance /
-moving duration; max speed = max valid speed.
+Rules:
+- Start and end apply only to fixes that update `current_positions` (newer than the last
+  accepted fix). Fixes for an unassigned device create no trip. Only one trip per vehicle
+  can be `ongoing` (partial unique index).
+- A stationary timer starts on the first stationary fix and is cleared by any non-stationary
+  fix. The trip closes when the timer reaches 300 s.
+- On a GPS gap (time gap above 300 s or implied straight-line speed above 200 km/h), the
+  trip closes at the previous fix with reason `gps_gap` and end time = previous fix time.
+  A `gps_gap` event records `gap_seconds`, `implied_speed_kmh` and `previous_fix_time`.
+  No distance is added across the gap. The next qualifying fix starts a new trip.
+- Trip points keep valid fixes in sequence order. Distance is the sum of great-circle
+  segments between consecutive fixes. An interval counts as moving when the previous fix
+  speed was above 3 km/h; all other intervals are stoppage. Average speed = distance /
+  moving time. Max speed = highest reported fix speed.
+- Each trip has `start` and `end` events (end `details` includes `reason`).
+
+Pending: `driver_id`, start/end addresses, `stop`/`overspeed`/`ignition_on`/
+`ignition_off` events, per-company thresholds, and a scheduled/on-demand trip builder.
+Traccar trip reports are still for reconciliation only, not the primary trip store.
 
 ## 9. Geofence processing
 

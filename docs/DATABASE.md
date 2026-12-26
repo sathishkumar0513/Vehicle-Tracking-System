@@ -6,8 +6,9 @@ from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 
 > Status: Phase 1 in progress. Migrations `0001_identity_tenancy` (identity, tenancy, roles,
 > RLS), `0002_fleet` (vehicle categories, vehicles, GPS devices, device assignments,
-> device health, RLS) and `0003_tracking` (partitioned positions, current positions,
-> device mapping functions, RLS) are applied. PostGIS is not yet installed on the local
+> device health, RLS), `0003_tracking` (partitioned positions, current positions,
+> device mapping functions, RLS) and `0004_trips` (trips, trip points, trip events, RLS)
+> are applied. PostGIS is not yet installed on the local
 > PostgreSQL 18 instance; enable it before geofence work.
 
 ## 1. Roles and privileges
@@ -121,9 +122,9 @@ Notes:
 |---|---|
 | `positions` | Historical GPS positions. **Partitioned monthly by `fix_time`** (range). Columns in section 5 |
 | `current_positions` | Latest valid position per device: `tenant_id`, device_id (PK with tenant), vehicle_id, fix_time, lat/lon, speed, course, ignition, motion, status (`moving`, `stopped`, `offline`, `unknown`), last_received_at, traccar_position_id |
-| `trips` | `tenant_id`, vehicle_id, driver_id, device_id, start_time, end_time, start_position_id, end_position_id, start_address, end_address, distance_km, duration_seconds, moving_seconds, stoppage_seconds, avg_speed_kmh, max_speed_kmh, status (`ongoing`, `completed`, `invalid`), detection_meta jsonb |
-| `trip_points` | `tenant_id`, trip_id, position_id, sequence, fix_time, lat/lon, speed, ignition. Unique `(trip_id, sequence)` |
-| `trip_events` | `tenant_id`, trip_id, event_type (`start`, `end`, `stop`, `overspeed`, `gps_gap`, `ignition_on`, `ignition_off`), occurred_at, position_id, details jsonb |
+| `trips` | `tenant_id`, vehicle_id, device_id, start_time, end_time, start_position_id, end_position_id, start_address, end_address, distance_km, duration_seconds, moving_seconds, stoppage_seconds, avg_speed_kmh, max_speed_kmh, status (`ongoing`, `completed`, `invalid`), detection_meta jsonb. `driver_id` is pending until the drivers table is added; addresses are stored but not filled yet |
+| `trip_points` | `tenant_id`, trip_id, position_id, sequence, fix_time, lat/lon, speed, ignition. Unique `(trip_id, sequence)` and `(tenant_id, position_id)` |
+| `trip_events` | `tenant_id`, trip_id, event_type (`start`, `end`, `stop`, `overspeed`, `gps_gap`, `ignition_on`, `ignition_off`), occurred_at, position_id, details jsonb. Phase 1 writes `start`, `end` and `gps_gap` |
 | `vehicle_status_history` | `tenant_id`, vehicle_id, status, ignition, speed_kmh, changed_at, position_id, source |
 
 ### 4.4 Alerts and notifications
@@ -266,9 +267,10 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
-- Migrations 0001, 0002 and 0003 are applied. RLS coverage lives in
+- Migrations 0001, 0002, 0003 and 0004 are applied. RLS coverage lives in
   `backend/tests/test_rls.py`; position and current-position isolation is covered in
-  `backend/tests/test_ingestion.py`.
+  `backend/tests/test_ingestion.py`; trip isolation and detection are covered in
+  `backend/tests/test_trips.py`.
 - `0002_fleet` notes: `vehicles` and `gps_devices` have a global/per-tenant partial unique
   index on active rows only (archived rows free the registration number or IMEI).
   `device_assignments` uses a partial unique index to allow only one active assignment per
@@ -287,6 +289,11 @@ erDiagram
   to `sajo_vts_app`. RLS is enabled on the `positions` parent and on every partition
   (including `positions_default`), so direct partition reads are also tenant-filtered.
   Any partition added later must enable RLS and add the same tenant policy.
+- `0004_trips` notes: creates `trips`, `trip_points` and `trip_events` with strict tenant
+  RLS and composite tenant FKs (`vehicles`, `gps_devices`, `trips`). A unique partial index
+  `uq_trips_ongoing_vehicle` allows at most one `ongoing` trip per vehicle. `trips.driver_id`
+  is deferred until the drivers table exists. `start_address` / `end_address` exist but are
+  not populated (no geocoder yet). Detection thresholds are fixed in application code.
 
 ## 9. Deletion and retention policy
 

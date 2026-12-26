@@ -97,6 +97,7 @@ Device -> Traccar -> (REST/WS) -> Traccar consumer (backend/app/integrations/tra
        -> TraccarPositionMapper -> validation -> tenant device lookup by IMEI
        -> positions (partitioned, idempotent on traccar_position_id + fix_time)
        -> current_positions (only when fix_time is newer than current)
+       -> trip detection (in the ingestion transaction; trips, trip_points, trip_events)
        -> Redis pub/sub -> FastAPI WS gateway -> authorized clients
        -> alert evaluation -> notifications (in-app, email, SMS, WhatsApp)
        -> trip builder (on demand + scheduled)
@@ -110,7 +111,7 @@ Details are in [GPS-INTEGRATION.md](GPS-INTEGRATION.md).
 |---|---|---|
 | Traccar WebSocket consumer | Long-running worker | Reconnect with backoff; dedupe; store raw mapped positions |
 | Device status sync | Periodic (e.g. 60 s) | Traccar device status/last update; offline detection |
-| Trip detection | Periodic + on demand | Configurable thresholds, gap validation |
+| Trip detection | Phase 1: in the ingestion transaction | Gap validation; scheduled/on-demand builder and per-company thresholds pending |
 | Alert evaluation | On position/event | Overspeed, offline, ignition, geofence, power, emergency, stoppage |
 | Notification dispatch | On alert | Records provider confirmation; no false "delivered" state |
 | Report generation/export | On request/schedule | PDF and Excel stored in S3 (prod) or local exports (dev) |

@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import Principal, ensure_tenant, require_permission
 from app.core.db import get_db
 from app.schemas.common import Page
+from app.schemas.trip import TripRead
 from app.schemas.tracking import CurrentPositionRead, PositionRead, RouteRead
-from app.services import tracking_service
+from app.services import tracking_service, trip_service
 
 router = APIRouter(prefix="/tracking", tags=["tracking"])
 
@@ -72,4 +73,29 @@ async def get_vehicle_route(
         vehicle_id=vehicle_id,
         from_time=from_time,
         to_time=to_time,
+    )
+
+
+@router.get("/trips", response_model=Page[TripRead])
+async def list_vehicle_trips(
+    vehicle_id: uuid.UUID | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status", max_length=20),
+    from_time: datetime | None = Query(default=None, alias="from"),
+    to_time: datetime | None = Query(default=None, alias="to"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    principal: Principal = Depends(require_permission("trips.read")),
+    session: AsyncSession = Depends(get_db),
+) -> Page[TripRead]:
+    """Alias of GET /trips, kept for the agreed tracking contract."""
+    tenant_id = ensure_tenant(principal)
+    return await trip_service.list_trips(
+        session,
+        tenant_id=tenant_id,
+        vehicle_id=vehicle_id,
+        status=status_filter,
+        from_time=from_time,
+        to_time=to_time,
+        page=page,
+        page_size=page_size,
     )
