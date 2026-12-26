@@ -9,11 +9,11 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.alerts import Alert, AlertRule
-from app.models.fleet import Vehicle
+from app.models.fleet import DeviceAssignment, GpsDevice, Vehicle
 
 
 def _rule_vehicle_join():
@@ -106,6 +106,80 @@ async def list_rules(
         .offset(offset)
     )
     return [(row[0], row[1]) for row in rows.all()], int(total or 0)
+
+
+async def list_active_rules_for_type(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    alert_type: str,
+    vehicle_id: uuid.UUID | None = None,
+) -> list[AlertRule]:
+    conditions = [
+        AlertRule.tenant_id == tenant_id,
+        AlertRule.alert_type == alert_type,
+        AlertRule.is_active.is_(True),
+        AlertRule.deleted_at.is_(None),
+    ]
+    if vehicle_id is not None:
+        conditions.append(
+            or_(AlertRule.vehicle_id.is_(None), AlertRule.vehicle_id == vehicle_id)
+        )
+    rows = await session.scalars(
+        select(AlertRule)
+        .where(*conditions)
+        .order_by(AlertRule.created_at.asc(), AlertRule.id.asc())
+    )
+    return list(rows)
+
+
+async def has_alert_since(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    rule_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    since: datetime,
+) -> bool:
+    alert_id = await session.scalar(
+        select(Alert.id)
+        .where(
+            Alert.tenant_id == tenant_id,
+            Alert.rule_id == rule_id,
+            Alert.vehicle_id == vehicle_id,
+            Alert.occurred_at >= since,
+        )
+        .limit(1)
+    )
+    return alert_id is not None
+
+
+async def list_offline_candidates(
+    session: AsyncSession, *, tenant_id: uuid.UUID
+) -> list[tuple[GpsDevice, Vehicle]]:
+    """Active assigned devices that have communicated at least once."""
+    rows = await session.execute(
+        select(GpsDevice, Vehicle)
+        .join(
+            DeviceAssignment,
+            (DeviceAssignment.tenant_id == GpsDevice.tenant_id)
+            & (DeviceAssignment.device_id == GpsDevice.id)
+            & DeviceAssignment.unassigned_at.is_(None),
+        )
+        .join(
+            Vehicle,
+            (Vehicle.tenant_id == GpsDevice.tenant_id)
+            & (Vehicle.id == DeviceAssignment.vehicle_id),
+        )
+        .where(
+            GpsDevice.tenant_id == tenant_id,
+            GpsDevice.status == "active",
+            GpsDevice.deleted_at.is_(None),
+            GpsDevice.last_communication_at.is_not(None),
+            Vehicle.deleted_at.is_(None),
+        )
+    )
+    return [(row[0], row[1]) for row in rows.all()]
 
 
 async def get_alert_with_vehicle(

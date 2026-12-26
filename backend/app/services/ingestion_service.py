@@ -30,7 +30,7 @@ from app.integrations.traccar.traccar_mappers import (
 from app.models.fleet import DeviceAssignment, GpsDevice
 from app.models.tracking import CurrentPosition, Position
 from app.repositories import audit as audit_repo
-from app.services import trip_service
+from app.services import alert_evaluation, trip_service
 
 logger = logging.getLogger(__name__)
 
@@ -239,8 +239,9 @@ async def _ingest(
     updated_device_id = await session.scalar(upsert_current)
     current_updated = updated_device_id is not None
 
-    # Only newer fixes of an assigned device feed trip detection, so trip
-    # points stay in time order and unassigned fixes are not attributed.
+    # Only newer fixes of an assigned device feed trip detection and overspeed
+    # alerts, so trip points stay in time order and unassigned fixes are not
+    # attributed.
     if current_updated and vehicle_id is not None:
         await trip_service.process_position(
             session,
@@ -255,6 +256,21 @@ async def _ingest(
             ignition=mapped.ignition,
             motion=mapped.motion,
         )
+        if mapped.speed_kmh is not None:
+            # A savepoint keeps the position and trip even if alert evaluation fails.
+            try:
+                async with session.begin_nested():
+                    await alert_evaluation.evaluate_overspeed(
+                        session,
+                        tenant_id=tenant_id,
+                        vehicle_id=vehicle_id,
+                        device_id=device_id,
+                        position_id=position_id,
+                        fix_time=mapped.fix_time,
+                        speed_kmh=mapped.speed_kmh,
+                    )
+            except Exception:
+                logger.exception("Overspeed alert evaluation failed for device %s", device_id)
 
     return IngestionResult(
         status="ingested",

@@ -7,8 +7,9 @@ from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 > Status: Phase 1 in progress. Migrations `0001_identity_tenancy` (identity, tenancy, roles,
 > RLS), `0002_fleet` (vehicle categories, vehicles, GPS devices, device assignments,
 > device health, RLS), `0003_tracking` (partitioned positions, current positions,
-> device mapping functions, RLS), `0004_trips` (trips, trip points, trip events, RLS)
-> and `0005_alerts` (alert rules, alerts, RLS) are applied. PostGIS is not yet installed on the local
+> device mapping functions, RLS), `0004_trips` (trips, trip points, trip events, RLS),
+> `0005_alerts` (alert rules, alerts, RLS) and `0006_alert_evaluation` (offline tenant
+> lookup function, cooldown index) are applied. PostGIS is not yet installed on the local
 > PostgreSQL 18 instance; enable it before geofence work.
 
 ## 1. Roles and privileges
@@ -253,7 +254,8 @@ erDiagram
 - `positions`: `(tenant_id, device_id, fix_time DESC)`; GiST on `geom`.
 - `current_positions`: PK `(tenant_id, device_id)`; index `(tenant_id, vehicle_id)`.
 - `trips`: `(tenant_id, vehicle_id, start_time DESC)`; `(tenant_id, status)`.
-- `alerts`: `(tenant_id, status, occurred_at DESC)`; `(tenant_id, vehicle_id, occurred_at DESC)`.
+- `alerts`: `(tenant_id, status, occurred_at DESC)`; `(tenant_id, vehicle_id, occurred_at DESC)`;
+  `(tenant_id, rule_id, vehicle_id, occurred_at DESC)` for cooldown checks.
 - `geofence_events`: `(tenant_id, vehicle_id, occurred_at DESC)`.
 - `audit_logs`: `(tenant_id, created_at DESC)`; `(tenant_id, resource_type, resource_id)`.
 - Foreign keys are always indexed.
@@ -267,11 +269,12 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
-- Migrations 0001, 0002, 0003, 0004 and 0005 are applied. RLS coverage lives in
+- Migrations 0001, 0002, 0003, 0004, 0005 and 0006 are applied. RLS coverage lives in
   `backend/tests/test_rls.py`; position and current-position isolation is covered in
   `backend/tests/test_ingestion.py`; trip isolation and detection are covered in
   `backend/tests/test_trips.py`; alert tables, rules and workflow are covered in
-  `backend/tests/test_alerts.py`.
+  `backend/tests/test_alerts.py`; automatic overspeed and offline evaluation is covered
+  in `backend/tests/test_alert_evaluation.py`.
 - `0002_fleet` notes: `vehicles` and `gps_devices` have a global/per-tenant partial unique
   index on active rows only (archived rows free the registration number or IMEI).
   `device_assignments` uses a partial unique index to allow only one active assignment per
@@ -301,7 +304,15 @@ erDiagram
   `ON DELETE SET NULL`. Rule names are unique per company among non-deleted rules through
   a partial unique index on `(tenant_id, lower(name)) WHERE deleted_at IS NULL`; deleted
   rules stay in the table so alerts keep their `rule_id`. `alerts` has no `deleted_at`
-  (history rows). Alert generation is not part of this migration.
+  (history rows).
+- `0006_alert_evaluation` notes: adds index
+  `ix_alerts_tenant_rule_vehicle_occurred` for per-rule/vehicle cooldown checks and the
+  `SECURITY DEFINER` function `app_list_offline_rule_tenants()`, which returns only the
+  `tenant_id` values of active companies (not deleted) that have an active, non-deleted
+  `offline` rule. The offline worker calls it without tenant context, then evaluates each
+  company in its own tenant-RLS transaction with a transaction advisory lock per tenant.
+  `EXECUTE` is revoked from `PUBLIC` and granted only to `sajo_vts_app`. No table schema
+  changes.
 
 ## 9. Deletion and retention policy
 

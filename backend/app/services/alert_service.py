@@ -1,8 +1,8 @@
 """Alert rules and alert workflow services.
 
-Alert evaluation (turning positions and device state into alerts) is not part of
-this increment. This module manages rule definitions and the alert lifecycle:
-list, detail, acknowledge and resolve. All queries run under tenant RLS.
+Automatic alert evaluation lives in `app.services.alert_evaluation`. This
+module manages rule definitions and the alert lifecycle: list, detail,
+acknowledge and resolve. All queries run under tenant RLS.
 """
 
 from __future__ import annotations

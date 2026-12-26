@@ -95,11 +95,18 @@ Integration rules:
   objects and lists are dropped). Missing values stay NULL.
 - Unknown-device security events are written once per received position; throttling of
   repeated unknown devices is pending.
+- Alert evaluation (`app/services/alert_evaluation.py`): `overspeed` rules run inside the
+  ingestion transaction for newer fixes of an assigned device (savepoint isolates alert
+  failures). `offline` rules run in `app/workers/alert_worker.py` (run with
+  `.venv/Scripts/python -m app.workers.alert_worker`; default scan every 60 s) from
+  `gps_devices.last_communication_at`, in one tenant-RLS transaction per active company.
+  See section 10 and [API.md](API.md) section 10.
 
 Still pending: reconnect backfill, device health snapshots, event processing, REST event
-report, alert rule evaluation, Redis live fan-out (the browser WebSocket gateway currently
-polls the database), partition maintenance worker. None of this has been run against a
-real Traccar server (Traccar is not installed locally).
+report, offline evaluation for other alert types, notifications, marking
+`current_positions.status = 'offline'`, Redis live fan-out (the browser WebSocket gateway
+currently polls the database), partition maintenance worker. None of this has been run
+against a real Traccar server (Traccar is not installed locally).
 
 ## 4. Position ingestion rules
 
@@ -125,9 +132,10 @@ Idempotency and ordering:
 - Out-of-order fixes within retention are stored in history, but `current_positions` is
   updated only when `fix_time` is newer than the stored `fix_time`.
 - A position older than the current one triggers no live alert by default.
-- Stale positions: if a device's last valid fix is older than the offline threshold (default
-  configurable, e.g. 15 min), the device is marked offline and an offline alert is raised
-  (once per offline episode, with cooldown).
+- Stale positions: if a device's last valid fix is older than an active offline rule
+  threshold, the offline alert worker creates an offline alert (once per offline episode,
+  with cooldown). Marking `current_positions.status = 'offline'` by position age is
+  still pending.
 - Reconnect backfill: after a WebSocket reconnect or outage, fetch positions from Traccar
   since the last stored `received_at`/`fix_time` for active devices, then resume live.
 
@@ -251,11 +259,13 @@ Traccar trip reports are still for reconciliation only, not the primary trip sto
 Alert thresholds are per-company rules. Notifications record provider confirmation before
 showing `delivered`.
 
-Implemented now: the alerts foundation stores per-company rules (`alert_rules`) and alert
-rows (`alerts`) with tenant RLS, and serves rule CRUD plus alert list, detail, acknowledge
-and resolve through `/api/v1/alerts` (see [API.md](API.md) section 10). Rule evaluation
-and automatic alert creation from positions or device state are **not** implemented yet,
-so no alert is raised automatically and no notification is sent.
+Implemented now: per-company rules (`alert_rules`) and alerts (`alerts`) with tenant RLS,
+rule CRUD, alert list/detail/acknowledge/resolve through `/api/v1/alerts`, and automatic
+evaluation for `overspeed` (inside position ingestion) and `offline` (periodic
+`app.workers.alert_worker`, default 60 s). Cooldown is per rule and vehicle. Offline
+alerts use `gps_devices.last_communication_at`; a device that never reported and devices
+without an active vehicle assignment are skipped. Other alert types, notifications and
+delivery logs are still pending (see [API.md](API.md) section 10).
 
 ## 11. Testing with simulated GPS data
 

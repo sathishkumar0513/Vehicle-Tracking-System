@@ -16,7 +16,7 @@ WebSocket `/ws/tracking`.
 Vehicle documents, vehicle-level user permissions, drivers, geofences, notifications,
 reports and subscription endpoints arrive in later increments. Trip driver, start/end
 addresses, stop/overspeed/ignition events and per-company trip settings are pending.
-Automatic alert evaluation (creating alerts from positions and device state) is pending.
+Automatic alert evaluation is implemented for `overspeed` (on position ingestion) and `offline` (periodic worker). Other alert types are pending.
 Error responses use the shape below; validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
@@ -277,9 +277,39 @@ Trip behaviour implemented now:
 | GET | `/alerts/{id}/deliveries` | Pending | Delivery status log. |
 
 Alert behaviour implemented now:
-- Automatic alert evaluation is not implemented. No endpoint creates alerts yet; the
-  `/alerts` routes read and update existing rows. Notifications and delivery logs are
-  pending. WebSocket `alert` messages are still not sent.
+- Automatic evaluation (implemented for `overspeed` and `offline`; no endpoint creates
+  alerts directly):
+  - `overspeed` runs during position ingestion for each newer fix of an assigned device
+    (duplicates, older fixes and unassigned devices are skipped). A rule fires when the
+    reported speed in km/h is greater than its `speed_kmh` threshold; equal speed does
+    not fire. `occurred_at` is the fix time, `position_id` is the fix, `trip_id` is the
+    ongoing trip if one exists, and `device_id` is the reporting device. `details` is
+    `{"speed_kmh": ..., "threshold_kmh": ...}`. A failed evaluation is logged and does
+    not lose the position or trip.
+  - `offline` runs in `.venv/Scripts/python -m app.workers.alert_worker` every
+    `ALERT_OFFLINE_SCAN_SECONDS` (default 60 s). Each active company with an active
+    `offline` rule is processed in its own tenant-RLS transaction; a per-tenant
+    transaction lock skips a company that another scan is handling. Devices must be
+    active, assigned to a non-archived vehicle and have communicated at least once. A
+    rule fires when `now - last_communication_at >= offline_minutes`. `occurred_at` is
+    `last_communication_at + offline_minutes`; `position_id` and `trip_id` are null;
+    `details` is `{"offline_minutes": ..., "last_communication_at": "...Z"}`. One alert
+    is created per offline episode; a device that reports again can alert again in a new
+    episode. Deactivated or suspended companies and inactive or deleted rules are
+    skipped.
+  - Every matching active rule is evaluated: rules with `vehicle_id: null` apply to all
+    vehicles, and a vehicle-scoped rule applies only to that vehicle. `severity` is copied
+    from the rule when the alert is created.
+  - Cooldown is per rule and vehicle. A new alert is suppressed when an alert for the
+    same rule and vehicle already exists with `occurred_at` at or after
+    `candidate occurred_at - cooldown_seconds`. With `cooldown_seconds: 0`, each
+    qualifying overspeed fix alerts and each offline episode alerts once.
+  - Automatic alerts start as `open`, have no acknowledgement or resolution fields, and
+    write no audit row because there is no user actor. No notification is sent yet.
+  - Pending: evaluation for `ignition_on`, `ignition_off`, `geofence_entry`,
+    `geofence_exit`, `power_disconnect`, `device_online`, `emergency` and
+    `unusual_stoppage`; device online/offline status updates; notifications and delivery
+    logs; WebSocket `alert` messages.
 - Permissions: `alerts.read` (every company role) allows listing and reading alerts and
   rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete
   and alert acknowledge/resolve. A platform admin has neither permission and gets 403
@@ -320,9 +350,8 @@ Alert behaviour implemented now:
   works on an `open` or `acknowledged` alert: it sets status `resolved`, `resolved_by`
   and `resolved_at`, and keeps existing acknowledgement fields. Any other state returns
   409 `invalid_alert_state` with the current status in `details.status`.
-- Pending: alert generation and rule evaluation (overspeed, offline, ignition, geofence,
-  power, emergency, stoppage), geofence scope on rules, `driver_id` on alerts, reminders
-  for rules to apply to all vehicles plus specific vehicles, and notification delivery.
+- Pending: geofence scope on rules, `driver_id` on alerts, reminders, and notification
+  delivery.
 
 ## 11. Reports
 

@@ -232,6 +232,7 @@ def main() -> int:
         "TRACKING_WS_AUTH_TIMEOUT_SECONDS": "10",
         "TRACKING_WS_POLL_SECONDS": "1.0",
         "TRACKING_WS_REVALIDATE_SECONDS": "30",
+        "ALERT_OFFLINE_SCAN_SECONDS": "60",
         "JWT_SECRET_KEY": env.get("JWT_SECRET_KEY") or generate_secret(64),
         "JWT_ALGORITHM": "HS256",
         "JWT_ACCESS_TOKEN_MINUTES": "15",

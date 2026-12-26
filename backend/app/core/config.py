@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     traccar_ws_backoff_max_seconds: float = 60.0
     position_future_skew_seconds: int = 300
 
+    # Offline alert worker scan interval.
+    alert_offline_scan_seconds: int = 60
+
     # Browser live tracking WebSocket.
     tracking_ws_auth_timeout_seconds: float = 10.0
     tracking_ws_poll_seconds: float = 1.0

@@ -126,6 +126,13 @@ class Alert(Base):
         Index("ix_alerts_tenant_vehicle_occurred", "tenant_id", "vehicle_id", "occurred_at"),
         Index("ix_alerts_tenant_type_occurred", "tenant_id", "alert_type", "occurred_at"),
         Index("ix_alerts_tenant_rule", "tenant_id", "rule_id"),
+        Index(
+            "ix_alerts_tenant_rule_vehicle_occurred",
+            "tenant_id",
+            "rule_id",
+            "vehicle_id",
+            "occurred_at",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
