@@ -10,11 +10,14 @@ WebSocket: `/ws/tracking` (implemented).
 (list, register, get, patch), `/devices/{id}/assign`, `/devices/{id}/unassign`,
 `/devices/{id}/assignments`, `/devices/{id}/health`, `/devices/{id}/sync`,
 `/tracking/current`, `/tracking/positions`, `/tracking/route`, `/tracking/trips`,
-`/trips`, `/trips/{id}` and the WebSocket `/ws/tracking`.
-Vehicle documents, vehicle-level user permissions, drivers, geofences, alerts,
+`/trips`, `/trips/{id}`, `/alerts`, `/alerts/{id}`, `/alerts/{id}/acknowledge`,
+`/alerts/{id}/resolve`, `/alerts/rules` (list, create, get, patch, delete) and the
+WebSocket `/ws/tracking`.
+Vehicle documents, vehicle-level user permissions, drivers, geofences, notifications,
 reports and subscription endpoints arrive in later increments. Trip driver, start/end
-addresses, stop/overspeed/ignition events and per-company trip settings are pending. Error responses use the
-shape below; validation failures return 422 with `validation_error`.
+addresses, stop/overspeed/ignition events and per-company trip settings are pending.
+Automatic alert evaluation (creating alerts from positions and device state) is pending.
+Error responses use the shape below; validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
 
@@ -258,18 +261,68 @@ Trip behaviour implemented now:
 
 ## 10. Alerts and notifications
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/alerts` | List alerts (`status`, `type`, `vehicle_id`, date range). |
-| POST | `/alerts/{id}/acknowledge` | Acknowledge. |
-| POST | `/alerts/{id}/resolve` | Resolve. |
-| GET | `/alerts/rules` | List rules. |
-| POST | `/alerts/rules` | Create rule with thresholds. |
-| PATCH | `/alerts/rules/{id}` | Update thresholds, scope, active state. |
-| DELETE | `/alerts/rules/{id}` | Disable/delete rule. |
-| GET | `/notifications` | In-app notifications. |
-| POST | `/notifications/{id}/read` | Mark read. |
-| GET | `/alerts/{id}/deliveries` | Delivery status log. |
+| Method | Path | Status | Purpose |
+|---|---|---|---|
+| GET | `/alerts` | Implemented | List alerts (`status`, `type`, `vehicle_id`, `from`, `to`, pagination). |
+| GET | `/alerts/{id}` | Implemented | Alert detail. |
+| POST | `/alerts/{id}/acknowledge` | Implemented | Acknowledge an open alert. |
+| POST | `/alerts/{id}/resolve` | Implemented | Resolve an open or acknowledged alert. |
+| GET | `/alerts/rules` | Implemented | List rules (`type`, `is_active`, `vehicle_id`, pagination). |
+| POST | `/alerts/rules` | Implemented | Create rule with thresholds. |
+| GET | `/alerts/rules/{id}` | Implemented | Rule detail. |
+| PATCH | `/alerts/rules/{id}` | Implemented | Update thresholds, scope, active state. |
+| DELETE | `/alerts/rules/{id}` | Implemented | Soft delete rule (also sets `is_active` false). |
+| GET | `/notifications` | Pending | In-app notifications. |
+| POST | `/notifications/{id}/read` | Pending | Mark read. |
+| GET | `/alerts/{id}/deliveries` | Pending | Delivery status log. |
+
+Alert behaviour implemented now:
+- Automatic alert evaluation is not implemented. No endpoint creates alerts yet; the
+  `/alerts` routes read and update existing rows. Notifications and delivery logs are
+  pending. WebSocket `alert` messages are still not sent.
+- Permissions: `alerts.read` (every company role) allows listing and reading alerts and
+  rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete
+  and alert acknowledge/resolve. A platform admin has neither permission and gets 403
+  `forbidden`. Cross-company and unknown IDs return 404 `not_found`.
+- Alert rule fields: `{id, name, description, alert_type, severity, vehicle_id,
+  vehicle_registration_number, threshold, cooldown_seconds, is_active, created_by,
+  updated_by, created_at, updated_at}`. `alert_type` is one of `overspeed`, `offline`,
+  `ignition_on`, `ignition_off`, `geofence_entry`, `geofence_exit`, `power_disconnect`,
+  `device_online`, `emergency`, `unusual_stoppage`. `severity` is `low`, `medium`,
+  `high` or `critical` (default `medium`). Invalid enum values or field shapes return 422.
+- Rule scope: `vehicle_id: null` applies to all vehicles; a vehicle ID limits the rule to
+  that vehicle. Unknown, other-company or archived vehicles return 404 (filtering lists
+  by an archived vehicle ID is allowed and keeps its rules visible).
+- Rule thresholds: `overspeed` needs `speed_kmh` (greater than 0, at most 300); `offline`
+  needs `offline_minutes` (1 to 10080); `unusual_stoppage` needs `stoppage_minutes`
+  (1 to 10080). Other rule types accept no threshold keys. Other values, extra keys or
+  missing keys return 400 `invalid_threshold`. `cooldown_seconds` is 0 to 604800.
+- Rule names are trimmed and unique per company among non-deleted rules, ignoring case
+  and surrounding spaces; a duplicate returns 409 `name_exists`. Rules are listed newest
+  first. `DELETE` is a soft delete: the rule is hidden, `is_active` becomes false and the
+  name can be reused. A deleted rule cannot be read, updated or deleted again (404).
+- Every rule create, update and delete, and every alert acknowledge and resolve, writes
+  an `audit_logs` row (`alert_rule.create`, `alert_rule.update`, `alert_rule.delete`,
+  `alert.acknowledge`, `alert.resolve`).
+- `GET /alerts`: optional `status` (`open`, `acknowledged`, `resolved`), `type`
+  (alert type), `vehicle_id`, and `from`/`to` on `occurred_at` (inclusive; `to` must be
+  later than `from`). Invalid status returns 400 `invalid_status`; invalid type returns
+  400 `invalid_alert_type`; a bad range returns 400 `invalid_time_range`; unknown or
+  other-company `vehicle_id` returns 404. Newest `occurred_at` first. Pagination uses
+  `page` (default 1) and `page_size` (default 25, max 100). Response is `{items, total,
+  page, page_size}`.
+- Alert item fields: `{id, vehicle_id, registration_number, device_id, trip_id, rule_id,
+  alert_type, severity, status, occurred_at, position_id, message, details,
+  acknowledged_by, acknowledged_at, resolved_by, resolved_at, created_at, updated_at}`.
+  `registration_number` is `null` when the alert has no vehicle.
+- `POST /alerts/{id}/acknowledge` works only on an `open` alert: it sets status
+  `acknowledged`, `acknowledged_by` and `acknowledged_at`. `POST /alerts/{id}/resolve`
+  works on an `open` or `acknowledged` alert: it sets status `resolved`, `resolved_by`
+  and `resolved_at`, and keeps existing acknowledgement fields. Any other state returns
+  409 `invalid_alert_state` with the current status in `details.status`.
+- Pending: alert generation and rule evaluation (overspeed, offline, ignition, geofence,
+  power, emergency, stoppage), geofence scope on rules, `driver_id` on alerts, reminders
+  for rules to apply to all vehicles plus specific vehicles, and notification delivery.
 
 ## 11. Reports
 

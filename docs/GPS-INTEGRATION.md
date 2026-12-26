@@ -97,9 +97,9 @@ Integration rules:
   repeated unknown devices is pending.
 
 Still pending: reconnect backfill, device health snapshots, event processing, REST event
-report, Redis live fan-out (the browser WebSocket gateway currently polls the database),
-partition maintenance worker. None of this has been run against a real Traccar server
-(Traccar is not installed locally).
+report, alert rule evaluation, Redis live fan-out (the browser WebSocket gateway currently
+polls the database), partition maintenance worker. None of this has been run against a
+real Traccar server (Traccar is not installed locally).
 
 ## 4. Position ingestion rules
 
@@ -250,6 +250,12 @@ Traccar trip reports are still for reconciliation only, not the primary trip sto
 
 Alert thresholds are per-company rules. Notifications record provider confirmation before
 showing `delivered`.
+
+Implemented now: the alerts foundation stores per-company rules (`alert_rules`) and alert
+rows (`alerts`) with tenant RLS, and serves rule CRUD plus alert list, detail, acknowledge
+and resolve through `/api/v1/alerts` (see [API.md](API.md) section 10). Rule evaluation
+and automatic alert creation from positions or device state are **not** implemented yet,
+so no alert is raised automatically and no notification is sent.
 
 ## 11. Testing with simulated GPS data
 

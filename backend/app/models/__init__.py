@@ -1,5 +1,6 @@
 """Model exports. Importing this package registers all tables on Base.metadata."""
 
+from app.models.alerts import Alert, AlertRule
 from app.models.audit import AuditLog, LoginHistory, SecurityEvent
 from app.models.base import Base
 from app.models.fleet import (
@@ -23,6 +24,8 @@ from app.models.tracking import CurrentPosition, Position
 from app.models.trips import Trip, TripEvent, TripPoint
 
 __all__ = [
+    "Alert",
+    "AlertRule",
     "AuditLog",
     "Base",
     "Company",

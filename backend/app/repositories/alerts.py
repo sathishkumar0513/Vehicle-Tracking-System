@@ -1,0 +1,166 @@
+"""Tenant-scoped alert rule and alert queries.
+
+Every query runs in an AsyncSession with the RLS tenant context. Explicit
+tenant_id filters are added on top of RLS as defense in depth.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.alerts import Alert, AlertRule
+from app.models.fleet import Vehicle
+
+
+def _rule_vehicle_join():
+    return (
+        (Vehicle.tenant_id == AlertRule.tenant_id) & (Vehicle.id == AlertRule.vehicle_id)
+    )
+
+
+def _alert_vehicle_join():
+    return (Vehicle.tenant_id == Alert.tenant_id) & (Vehicle.id == Alert.vehicle_id)
+
+
+async def get_rule(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    rule_id: uuid.UUID,
+    include_deleted: bool = False,
+    for_update: bool = False,
+) -> AlertRule | None:
+    conditions = [AlertRule.tenant_id == tenant_id, AlertRule.id == rule_id]
+    if not include_deleted:
+        conditions.append(AlertRule.deleted_at.is_(None))
+    query = select(AlertRule).where(*conditions)
+    if for_update:
+        query = query.with_for_update()
+    return await session.scalar(query)
+
+
+async def get_rule_with_vehicle(
+    session: AsyncSession, *, tenant_id: uuid.UUID, rule_id: uuid.UUID
+) -> tuple[AlertRule, Vehicle | None] | None:
+    row = (
+        await session.execute(
+            select(AlertRule, Vehicle)
+            .outerjoin(Vehicle, _rule_vehicle_join())
+            .where(
+                AlertRule.tenant_id == tenant_id,
+                AlertRule.id == rule_id,
+                AlertRule.deleted_at.is_(None),
+            )
+        )
+    ).first()
+    return (row[0], row[1]) if row is not None else None
+
+
+async def get_rule_by_name(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    name: str,
+    exclude_rule_id: uuid.UUID | None = None,
+) -> AlertRule | None:
+    query = select(AlertRule).where(
+        AlertRule.tenant_id == tenant_id,
+        AlertRule.deleted_at.is_(None),
+        func.lower(AlertRule.name) == name.strip().lower(),
+    )
+    if exclude_rule_id is not None:
+        query = query.where(AlertRule.id != exclude_rule_id)
+    return await session.scalar(query)
+
+
+async def list_rules(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    alert_type: str | None,
+    is_active: bool | None,
+    vehicle_id: uuid.UUID | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[tuple[AlertRule, Vehicle | None]], int]:
+    conditions = [AlertRule.tenant_id == tenant_id, AlertRule.deleted_at.is_(None)]
+    if alert_type is not None:
+        conditions.append(AlertRule.alert_type == alert_type)
+    if is_active is not None:
+        conditions.append(AlertRule.is_active.is_(is_active))
+    if vehicle_id is not None:
+        conditions.append(AlertRule.vehicle_id == vehicle_id)
+    total = await session.scalar(
+        select(func.count()).select_from(AlertRule).where(*conditions)
+    )
+    rows = await session.execute(
+        select(AlertRule, Vehicle)
+        .outerjoin(Vehicle, _rule_vehicle_join())
+        .where(*conditions)
+        .order_by(AlertRule.created_at.desc(), AlertRule.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return [(row[0], row[1]) for row in rows.all()], int(total or 0)
+
+
+async def get_alert_with_vehicle(
+    session: AsyncSession, *, tenant_id: uuid.UUID, alert_id: uuid.UUID
+) -> tuple[Alert, Vehicle | None] | None:
+    row = (
+        await session.execute(
+            select(Alert, Vehicle)
+            .outerjoin(Vehicle, _alert_vehicle_join())
+            .where(Alert.tenant_id == tenant_id, Alert.id == alert_id)
+        )
+    ).first()
+    return (row[0], row[1]) if row is not None else None
+
+
+async def get_alert_for_update(
+    session: AsyncSession, *, tenant_id: uuid.UUID, alert_id: uuid.UUID
+) -> Alert | None:
+    return await session.scalar(
+        select(Alert)
+        .where(Alert.tenant_id == tenant_id, Alert.id == alert_id)
+        .with_for_update()
+    )
+
+
+async def list_alerts(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    status: str | None,
+    alert_type: str | None,
+    vehicle_id: uuid.UUID | None,
+    from_time: datetime | None,
+    to_time: datetime | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[tuple[Alert, Vehicle | None]], int]:
+    conditions = [Alert.tenant_id == tenant_id]
+    if status is not None:
+        conditions.append(Alert.status == status)
+    if alert_type is not None:
+        conditions.append(Alert.alert_type == alert_type)
+    if vehicle_id is not None:
+        conditions.append(Alert.vehicle_id == vehicle_id)
+    if from_time is not None:
+        conditions.append(Alert.occurred_at >= from_time)
+    if to_time is not None:
+        conditions.append(Alert.occurred_at <= to_time)
+    total = await session.scalar(select(func.count()).select_from(Alert).where(*conditions))
+    rows = await session.execute(
+        select(Alert, Vehicle)
+        .outerjoin(Vehicle, _alert_vehicle_join())
+        .where(*conditions)
+        .order_by(Alert.occurred_at.desc(), Alert.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return [(row[0], row[1]) for row in rows.all()], int(total or 0)
