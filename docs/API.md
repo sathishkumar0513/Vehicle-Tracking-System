@@ -296,7 +296,10 @@ Alert behaviour implemented now:
     `details` is `{"offline_minutes": ..., "last_communication_at": "...Z"}`. One alert
     is created per offline episode; a device that reports again can alert again in a new
     episode. Deactivated or suspended companies and inactive or deleted rules are
-    skipped.
+    skipped. When any matching active offline rule threshold is reached, the worker also
+    sets `current_positions.status` to `offline` for the device, unless a newer fix
+    already arrived. The next ingested fix restores the derived movement status. A
+    device with no applicable offline rule is not marked offline.
   - Every matching active rule is evaluated: rules with `vehicle_id: null` apply to all
     vehicles, and a vehicle-scoped rule applies only to that vehicle. `severity` is copied
     from the rule when the alert is created.
@@ -308,8 +311,8 @@ Alert behaviour implemented now:
     write no audit row because there is no user actor. No notification is sent yet.
   - Pending: evaluation for `ignition_on`, `ignition_off`, `geofence_entry`,
     `geofence_exit`, `power_disconnect`, `device_online`, `emergency` and
-    `unusual_stoppage`; device online/offline status updates; notifications and delivery
-    logs; WebSocket `alert` messages.
+    `unusual_stoppage`; device online status updates; notifications and delivery logs;
+    `vehicle_status` WebSocket messages.
 - Permissions: `alerts.read` (every company role) allows listing and reading alerts and
   rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete
   and alert acknowledge/resolve. A platform admin has neither permission and gets 403
@@ -405,9 +408,14 @@ Full URL: `ws://<api-host>/ws/tracking` (or `wss://` behind TLS). Implemented no
      Sent once for each subscribed vehicle that has a stored current position right after
      subscribe, then again whenever its stored current position changes. `fix_time` is
      UTC; missing telemetry values are `null`.
+   - `{"type":"alert","id":"...","vehicle_id":"...","device_id":"...","trip_id":...,"rule_id":...,"alert_type":"overspeed","severity":"high","status":"open","occurred_at":"...Z","position_id":...,"message":"...","details":{...},"created_at":"...Z"}`
+     Sent once for each new alert of a subscribed active vehicle whose `created_at` is at
+     or after the last subscribe message, in `created_at` order, up to 100 per poll.
+     Alerts created before subscribe are not sent; they stay available through
+     `/api/v1/alerts`. `trip_id`, `rule_id` and `position_id` are `null` when the alert
+     has none. Raw Traccar attributes are never included.
    - `{"type":"pong"}` in reply to `{"type":"ping"}`.
-   - `alert` and `vehicle_status` messages are not sent yet (alerts and offline marking are
-     pending).
+   - `vehicle_status` messages are not sent yet.
    - Invalid JSON, unknown message types and repeated auth messages are ignored.
 5. Heartbeat: WebSocket protocol ping/pong is handled by Uvicorn (default ping every 20 s,
    closes after 20 s without pong). Application `{"type":"ping"}` receives `{"type":"pong"}`.
@@ -418,11 +426,12 @@ Full URL: `ws://<api-host>/ws/tracking` (or `wss://` behind TLS). Implemented no
    errors close with 1011.
 7. Only mapped, tenant-filtered current position fields are sent. Raw Traccar events,
    Traccar IDs and protocol attributes are never forwarded.
-8. Update delivery: the gateway polls `current_positions` for the subscribed vehicles
-   (default every 1 s) in a session with the tenant RLS context. This works while the
-   Traccar consumer runs in a separate process. Redis pub/sub fan-out is planned to replace
-   polling when multiple API workers are used. If a device is unassigned, the stream stops
-   sending for that vehicle; refresh `/tracking/current`.
+8. Update delivery: the gateway polls `current_positions` and new `alerts` for the
+   subscribed vehicles (default every 1 s) in a session with the tenant RLS context. This
+   works while the Traccar consumer and the alert worker run in separate processes. Redis
+   pub/sub fan-out is planned to replace polling when multiple API workers are used. If a
+   device is unassigned, the stream stops sending for that vehicle; refresh
+   `/tracking/current`.
 9. Settings: `TRACKING_WS_AUTH_TIMEOUT_SECONDS=10`, `TRACKING_WS_POLL_SECONDS=1.0`,
    `TRACKING_WS_REVALIDATE_SECONDS=30`.
 

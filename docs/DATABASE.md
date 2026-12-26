@@ -8,8 +8,9 @@ from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 > RLS), `0002_fleet` (vehicle categories, vehicles, GPS devices, device assignments,
 > device health, RLS), `0003_tracking` (partitioned positions, current positions,
 > device mapping functions, RLS), `0004_trips` (trips, trip points, trip events, RLS),
-> `0005_alerts` (alert rules, alerts, RLS) and `0006_alert_evaluation` (offline tenant
-> lookup function, cooldown index) are applied. PostGIS is not yet installed on the local
+> `0005_alerts` (alert rules, alerts, RLS), `0006_alert_evaluation` (offline tenant lookup
+> function, cooldown index) and `0007_ws_alert_index` (alert poll index for the tracking
+> WebSocket) are applied. PostGIS is not yet installed on the local
 > PostgreSQL 18 instance; enable it before geofence work.
 
 ## 1. Roles and privileges
@@ -255,7 +256,8 @@ erDiagram
 - `current_positions`: PK `(tenant_id, device_id)`; index `(tenant_id, vehicle_id)`.
 - `trips`: `(tenant_id, vehicle_id, start_time DESC)`; `(tenant_id, status)`.
 - `alerts`: `(tenant_id, status, occurred_at DESC)`; `(tenant_id, vehicle_id, occurred_at DESC)`;
-  `(tenant_id, rule_id, vehicle_id, occurred_at DESC)` for cooldown checks.
+  `(tenant_id, rule_id, vehicle_id, occurred_at DESC)` for cooldown checks;
+  `(tenant_id, vehicle_id, created_at)` for tracking WebSocket alert polling.
 - `geofence_events`: `(tenant_id, vehicle_id, occurred_at DESC)`.
 - `audit_logs`: `(tenant_id, created_at DESC)`; `(tenant_id, resource_type, resource_id)`.
 - Foreign keys are always indexed.
@@ -269,7 +271,7 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
-- Migrations 0001, 0002, 0003, 0004, 0005 and 0006 are applied. RLS coverage lives in
+- Migrations 0001, 0002, 0003, 0004, 0005, 0006 and 0007 are applied. RLS coverage lives in
   `backend/tests/test_rls.py`; position and current-position isolation is covered in
   `backend/tests/test_ingestion.py`; trip isolation and detection are covered in
   `backend/tests/test_trips.py`; alert tables, rules and workflow are covered in
@@ -313,6 +315,9 @@ erDiagram
   company in its own tenant-RLS transaction with a transaction advisory lock per tenant.
   `EXECUTE` is revoked from `PUBLIC` and granted only to `sajo_vts_app`. No table schema
   changes.
+- `0007_ws_alert_index` notes: adds index `ix_alerts_tenant_vehicle_created` on
+  `(tenant_id, vehicle_id, created_at)` for new-alert polling in `/ws/tracking`. No table
+  or RLS changes.
 
 ## 9. Deletion and retention policy
 

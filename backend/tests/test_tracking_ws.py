@@ -19,9 +19,10 @@ from app.api.tracking_ws import (
     TrackingSocket,
 )
 from app.core.config import get_settings
+from app.services.alert_evaluation import evaluate_offline_alerts
 from app.services.ingestion_service import ingest_traccar_position
 from app.services.principal_service import Principal
-from app.services.tracking_live_service import TrackingSocketAuthError
+from app.services.tracking_live_service import AlertEvent, TrackingSocketAuthError
 from tests.db_utils import owner_dsn
 from tests.helpers import bearer, create_company_with_admin, create_vehicle, login_ok, register_device
 
@@ -463,14 +464,21 @@ async def _company_setup(
     return company, session, vehicle, device
 
 
-def _ingest_payload(position_id: int, traccar_device_id: int, *, latitude: float, fix_time: datetime):
+def _ingest_payload(
+    position_id: int,
+    traccar_device_id: int,
+    *,
+    latitude: float,
+    fix_time: datetime,
+    speed: float = 10.0,
+):
     return {
         "id": position_id,
         "deviceId": traccar_device_id,
         "fixTime": fix_time.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "latitude": latitude,
         "longitude": 77.5,
-        "speed": 10.0,
+        "speed": speed,
         "course": 90.0,
         "attributes": {"ignition": True, "motion": True},
     }
@@ -608,3 +616,290 @@ async def test_websocket_endpoint_real_db_tenant_filtering_and_live_update(
     assert all(row["vehicle_id"] != vehicle_a["id"] for row in ws_b.sent)
     ws_b.disconnect()
     await asyncio.wait_for(b_task, timeout=1.0)
+
+
+def _alert_event(
+    vehicle_id: uuid.UUID,
+    created_at: datetime,
+    *,
+    alert_type: str,
+    alert_id: uuid.UUID | None = None,
+) -> AlertEvent:
+    alert_id = alert_id or uuid.uuid4()
+    return AlertEvent(
+        alert_id=alert_id,
+        created_at=created_at,
+        payload={
+            "type": "alert",
+            "id": str(alert_id),
+            "vehicle_id": str(vehicle_id),
+            "device_id": str(uuid.uuid4()),
+            "trip_id": None,
+            "rule_id": str(uuid.uuid4()),
+            "alert_type": alert_type,
+            "severity": "high",
+            "status": "open",
+            "occurred_at": "2026-12-24T11:59:00Z",
+            "position_id": None,
+            "message": "Test alert.",
+            "details": {},
+            "created_at": created_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        },
+    )
+
+
+async def _wait_for_messages(ws: FakeWebSocket, predicate, count: int = 1, timeout: float = 3.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        matched = [message for message in ws.sent if predicate(message)]
+        if len(matched) >= count:
+            return matched
+        if loop.time() >= deadline:
+            raise AssertionError(f"Expected {count} matching messages, got {ws.sent}")
+        await asyncio.sleep(0.01)
+
+
+async def test_socket_pushes_each_new_alert_once():
+    ws = FakeWebSocket()
+    principal = make_principal()
+    vehicle_a = uuid.uuid4()
+    vehicle_other = uuid.uuid4()
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    events: list[AlertEvent] = []
+    alert_calls: list[tuple[set[uuid.UUID], datetime, uuid.UUID | None]] = []
+
+    async def fake_auth(token: str, company_id: uuid.UUID | None) -> Principal:
+        return principal
+
+    async def fake_vehicles(_principal: Principal, requested: set[uuid.UUID]) -> set[uuid.UUID]:
+        return requested & {vehicle_a}
+
+    async def fake_states(
+        _principal: Principal, _ids: set[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Any]]:
+        return {}
+
+    async def fake_alerts(
+        _principal: Principal,
+        ids: set[uuid.UUID],
+        after_time: datetime,
+        after_id: uuid.UUID | None,
+    ) -> list[AlertEvent]:
+        alert_calls.append((set(ids), after_time, after_id))
+        allowed = {str(item) for item in ids}
+        ordered = sorted(events, key=lambda event: (event.created_at, event.alert_id))
+        return [
+            event
+            for event in ordered
+            if event.payload["vehicle_id"] in allowed
+            and (
+                event.created_at > after_time
+                or (
+                    event.created_at == after_time
+                    and (after_id is None or event.alert_id > after_id)
+                )
+            )
+        ][:1]  # Simulate the per-poll limit of the database query.
+
+    # An alert created before subscribe is never sent.
+    events.append(_alert_event(vehicle_a, now - timedelta(seconds=1), alert_type="overspeed"))
+    ws.push({"type": "auth", "token": "t"})
+    ws.push({"type": "subscribe", "vehicle_ids": [str(vehicle_a), str(vehicle_other)]})
+    handler = TrackingSocket(
+        ws,
+        auth=fake_auth,
+        vehicles=fake_vehicles,
+        states=fake_states,
+        alerts=fake_alerts,
+        auth_timeout=0.5,
+        poll_interval=0.02,
+        revalidate_interval=10.0,
+        clock=lambda: now,
+    )
+    task = asyncio.create_task(handler.run())
+    await asyncio.sleep(0.08)
+    assert ws.sent == []
+    assert alert_calls and alert_calls[-1] == ({vehicle_a}, now, None)
+
+    # An alert at the subscribe timestamp is sent once; the next poll resumes
+    # after it.
+    first = _alert_event(vehicle_a, now, alert_type="overspeed", alert_id=uuid.UUID(int=1))
+    events.append(first)
+    await ws.wait_for_sent(1)
+    assert ws.sent[0] == first.payload
+    await asyncio.sleep(0.08)
+    assert len(ws.sent) == 1
+    assert alert_calls[-1] == ({vehicle_a}, now, first.alert_id)
+
+    # Two alerts with the same timestamp are delivered in id order, one per
+    # poll because of the simulated limit, and never repeated.
+    second = _alert_event(
+        vehicle_a, now + timedelta(seconds=1), alert_type="offline", alert_id=uuid.UUID(int=2)
+    )
+    third = _alert_event(
+        vehicle_a, now + timedelta(seconds=1), alert_type="overspeed", alert_id=uuid.UUID(int=3)
+    )
+    events.extend([third, second])
+    await ws.wait_for_sent(3)
+    assert ws.sent[1:] == [second.payload, third.payload]
+    await asyncio.sleep(0.08)
+    assert len(ws.sent) == 3
+
+    ws.disconnect()
+    await asyncio.wait_for(task, timeout=1.0)
+
+
+async def test_websocket_endpoint_pushes_new_alerts_for_subscribed_vehicles(
+    client, platform_admin, monkeypatch
+):
+    fast_settings = get_settings().model_copy(
+        update={
+            "tracking_ws_auth_timeout_seconds": 0.5,
+            "tracking_ws_poll_seconds": 0.03,
+            "tracking_ws_revalidate_seconds": 5.0,
+        }
+    )
+    monkeypatch.setattr(tracking_ws_module, "get_settings", lambda: fast_settings)
+
+    company_a, session_a, vehicle_a, device_a = await _company_setup(
+        client,
+        platform_admin,
+        email="ws-alert-a@co.in",
+        name="WS Alert A",
+        registration="KA01WZ0001",
+        imei="984111111111111",
+        traccar_device_id=921,
+    )
+    _company_b, session_b, vehicle_b, device_b = await _company_setup(
+        client,
+        platform_admin,
+        email="ws-alert-b@co.in",
+        name="WS Alert B",
+        registration="KA01WZ0002",
+        imei="984222222222222",
+        traccar_device_id=922,
+    )
+    token_a = session_a["access_token"]
+    token_b = session_b["access_token"]
+    headers_a = bearer(token_a)
+
+    async def create_rule(headers: dict[str, str], **payload: Any) -> dict[str, Any]:
+        response = await client.post("/api/v1/alerts/rules", json=payload, headers=headers)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    overspeed_rule = await create_rule(
+        headers_a,
+        name="A overspeed",
+        alert_type="overspeed",
+        severity="high",
+        threshold={"speed_kmh": 80},
+        cooldown_seconds=0,
+    )
+    offline_rule = await create_rule(
+        headers_a,
+        name="A offline",
+        alert_type="offline",
+        severity="medium",
+        threshold={"offline_minutes": 10},
+        cooldown_seconds=0,
+    )
+    await create_rule(
+        bearer(token_b),
+        name="B overspeed",
+        alert_type="overspeed",
+        severity="low",
+        threshold={"speed_kmh": 10},
+        cooldown_seconds=0,
+    )
+
+    # Alerts created before the socket subscribes: A overspeed and B overspeed.
+    first_a = await ingest_traccar_position(
+        _ingest_payload(
+            9301, 921, latitude=12.1, fix_time=NOW - timedelta(seconds=20), speed=50.0
+        ),
+        now=NOW - timedelta(seconds=19),
+    )
+    assert first_a.status == "ingested"
+    first_b = await ingest_traccar_position(
+        _ingest_payload(9302, 922, latitude=13.2, fix_time=NOW - timedelta(seconds=20)),
+        now=NOW - timedelta(seconds=19),
+    )
+    assert first_b.status == "ingested"
+
+    ws = FakeWebSocket()
+    ws.push(
+        {
+            "type": "auth",
+            "token": token_a,
+            "company_id": company_a["id"],
+        }
+    )
+    ws.push(
+        {
+            "type": "subscribe",
+            "vehicle_ids": [vehicle_a["id"], vehicle_b["id"]],
+        }
+    )
+    task = asyncio.create_task(tracking_ws_module.tracking_websocket(ws))
+    await ws.wait_for_sent(1)
+    await asyncio.sleep(0.15)
+    assert len(ws.sent) == 1
+    assert ws.sent[0]["type"] == "position"
+    assert ws.sent[0]["vehicle_id"] == vehicle_a["id"]
+
+    # A newer overspeed fix creates a new alert for A; the socket sends it.
+    second_a = await ingest_traccar_position(
+        _ingest_payload(9303, 921, latitude=12.2, fix_time=NOW, speed=55.0),
+        now=NOW + timedelta(seconds=1),
+    )
+    assert second_a.status == "ingested"
+    alert_messages = await _wait_for_messages(ws, lambda m: m["type"] == "alert", 1)
+    alert = alert_messages[0]
+    assert alert["vehicle_id"] == vehicle_a["id"]
+    assert alert["device_id"] == device_a["id"]
+    assert alert["rule_id"] == overspeed_rule["id"]
+    assert alert["alert_type"] == "overspeed"
+    assert alert["severity"] == "high"
+    assert alert["status"] == "open"
+    assert alert["position_id"] == str(second_a.position_id)
+    assert alert["trip_id"] is not None
+    assert alert["occurred_at"] == "2026-12-24T12:00:00Z"
+    assert alert["message"] == "Speed 101.9 km/h exceeded the 80 km/h limit."
+    assert alert["details"] == {"speed_kmh": 101.86, "threshold_kmh": 80}
+    assert alert["created_at"].endswith("Z")
+    assert isinstance(alert["id"], str)
+
+    # Company B's new alert is never sent to company A's socket.
+    b_second = await ingest_traccar_position(
+        _ingest_payload(9304, 922, latitude=13.3, fix_time=NOW, speed=55.0),
+        now=NOW + timedelta(seconds=1),
+    )
+    assert b_second.status == "ingested"
+    await asyncio.sleep(0.15)
+    assert len([m for m in ws.sent if m["type"] == "alert"]) == 1
+    assert all(m.get("vehicle_id") != vehicle_b["id"] for m in ws.sent)
+
+    # The offline worker creates an offline alert and marks the current
+    # position offline; the socket sends both the alert and the position update.
+    created = await evaluate_offline_alerts(now=NOW + timedelta(minutes=10))
+    assert created == 1
+    alert_messages = await _wait_for_messages(ws, lambda m: m["type"] == "alert", 2)
+    offline = next(m for m in alert_messages if m["alert_type"] == "offline")
+    assert offline["vehicle_id"] == vehicle_a["id"]
+    assert offline["rule_id"] == offline_rule["id"]
+    assert offline["severity"] == "medium"
+    assert offline["occurred_at"] == "2026-12-24T12:10:00Z"
+    assert offline["position_id"] is None
+    assert offline["trip_id"] is None
+    assert offline["details"] == {
+        "offline_minutes": 10,
+        "last_communication_at": "2026-12-24T12:00:00Z",
+    }
+    await _wait_for_messages(
+        ws, lambda m: m["type"] == "position" and m["status"] == "offline", 1
+    )
+
+    ws.disconnect()
+    await asyncio.wait_for(task, timeout=1.0)

@@ -103,10 +103,10 @@ Integration rules:
   See section 10 and [API.md](API.md) section 10.
 
 Still pending: reconnect backfill, device health snapshots, event processing, REST event
-report, offline evaluation for other alert types, notifications, marking
-`current_positions.status = 'offline'`, Redis live fan-out (the browser WebSocket gateway
-currently polls the database), partition maintenance worker. None of this has been run
-against a real Traccar server (Traccar is not installed locally).
+report, offline evaluation for other alert types, notifications, Redis live fan-out (the
+browser WebSocket gateway currently polls the database), partition maintenance worker.
+None of this has been run against a real Traccar server (Traccar is not installed
+locally).
 
 ## 4. Position ingestion rules
 
@@ -134,8 +134,8 @@ Idempotency and ordering:
 - A position older than the current one triggers no live alert by default.
 - Stale positions: if a device's last valid fix is older than an active offline rule
   threshold, the offline alert worker creates an offline alert (once per offline episode,
-  with cooldown). Marking `current_positions.status = 'offline'` by position age is
-  still pending.
+  with cooldown) and sets `current_positions.status = 'offline'`. The next ingested fix
+  restores the derived movement status.
 - Reconnect backfill: after a WebSocket reconnect or outage, fetch positions from Traccar
   since the last stored `received_at`/`fix_time` for active devices, then resume live.
 
@@ -195,7 +195,8 @@ FastAPI WebSocket gateway forwards it instead of polling `current_positions`.
   about that interval; a new fix appears after the consumer commits it. If the consumer is
   down, no new position messages arrive and the REST endpoints still serve the last stored
   positions. No fake positions are produced.
-- `alert` and `vehicle_status` WebSocket messages are pending with alerts and offline marking.
+- New alerts for subscribed vehicles are sent as `alert` messages over `/ws/tracking`;
+  `vehicle_status` messages are still pending.
 
 ## 8. Trip detection (implemented, fixed thresholds)
 
@@ -264,8 +265,10 @@ rule CRUD, alert list/detail/acknowledge/resolve through `/api/v1/alerts`, and a
 evaluation for `overspeed` (inside position ingestion) and `offline` (periodic
 `app.workers.alert_worker`, default 60 s). Cooldown is per rule and vehicle. Offline
 alerts use `gps_devices.last_communication_at`; a device that never reported and devices
-without an active vehicle assignment are skipped. Other alert types, notifications and
-delivery logs are still pending (see [API.md](API.md) section 10).
+without an active vehicle assignment are skipped. Offline evaluation also marks
+`current_positions.status = 'offline'`; a new fix clears it. New alerts for subscribed
+vehicles are sent as `alert` messages on `/ws/tracking`. Other alert types,
+notifications and delivery logs are still pending (see [API.md](API.md) section 10).
 
 ## 11. Testing with simulated GPS data
 

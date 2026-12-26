@@ -5,8 +5,9 @@ Run from backend/:
     .venv/Scripts/python -m app.workers.alert_worker
 
 Every `ALERT_OFFLINE_SCAN_SECONDS` (default 60 s) the worker evaluates active
-offline rules for active companies and creates alerts under tenant RLS.
-Overspeed alerts are created by the ingestion path and do not need this worker.
+offline rules for active companies, creates alerts and marks stale
+`current_positions.status` as `offline` under tenant RLS. Overspeed alerts
+are created by the ingestion path and do not need this worker.
 """
 
 from __future__ import annotations

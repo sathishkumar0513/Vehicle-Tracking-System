@@ -7,9 +7,12 @@ Protocol (docs/API.md section 13):
   active vehicles and every other ID is ignored.
 - After subscribe, the stored current position is sent for each subscribed
   vehicle that has one, then again whenever that stored position changes.
-- Position updates come from polling `current_positions` for the subscribed
-  vehicles (default every 1 s, tenant RLS context). This works while the
-  Traccar consumer runs in another process. Redis fan-out can replace polling
+- New alerts for subscribed vehicles (created after the subscribe message)
+  are polled from `alerts` in the same tenant-RLS session and sent as
+  `alert` messages, each alert once.
+- Position and alert updates come from polling the database (default every
+  1 s, tenant RLS context). This works while the Traccar consumer and the
+  alert worker run in separate processes. Redis fan-out can replace polling
   later without changing the browser protocol.
 - Token expiry and periodic re-validation close the socket when the token
   expires, the membership or company changes, or tracking.read is removed.
@@ -31,9 +34,11 @@ from app.core.config import get_settings
 from app.services.principal_service import Principal
 from app.services.tracking_live_service import (
     WS_CLOSE_UNAUTHENTICATED,
+    AlertEvent,
     TrackingSocketAuthError,
     authenticate_tracking_socket,
     authorize_vehicle_ids,
+    load_alert_events,
     load_position_states,
 )
 
@@ -50,6 +55,10 @@ VehiclesFn = Callable[[Principal, set[uuid.UUID]], Awaitable[set[uuid.UUID]]]
 StatesFn = Callable[
     [Principal, set[uuid.UUID]], Awaitable[dict[uuid.UUID, dict[str, Any]]]
 ]
+AlertsFn = Callable[
+    [Principal, set[uuid.UUID], datetime, uuid.UUID | None],
+    Awaitable[list[AlertEvent]],
+]
 
 
 class TrackingSocket:
@@ -60,6 +69,7 @@ class TrackingSocket:
         auth: AuthFn = authenticate_tracking_socket,
         vehicles: VehiclesFn = authorize_vehicle_ids,
         states: StatesFn = load_position_states,
+        alerts: AlertsFn = load_alert_events,
         auth_timeout: float = 10.0,
         poll_interval: float = 1.0,
         revalidate_interval: float = 30.0,
@@ -69,6 +79,7 @@ class TrackingSocket:
         self._auth = auth
         self._vehicles = vehicles
         self._states = states
+        self._alerts = alerts
         self._auth_timeout = auth_timeout
         self._poll_interval = poll_interval
         self._revalidate_interval = revalidate_interval
@@ -77,6 +88,8 @@ class TrackingSocket:
         self._company_id: uuid.UUID | None = None
         self._subscribed: set[uuid.UUID] = set()
         self._last_sent: dict[uuid.UUID, dict[str, Any]] = {}
+        self._alert_cursor: datetime | None = None
+        self._alert_after_id: uuid.UUID | None = None
         self._last_revalidated: datetime | None = None
         self._rate_window_start = self._clock()
         self._rate_count = 0
@@ -263,6 +276,8 @@ class TrackingSocket:
             authorized = set()
         self._subscribed = authorized
         self._last_sent = {}
+        self._alert_cursor = self._clock()
+        self._alert_after_id = None
 
     async def _push_changes(self, principal: Principal) -> bool:
         try:
@@ -281,6 +296,25 @@ class TrackingSocket:
         for vehicle_id in list(self._last_sent):
             if vehicle_id not in states:
                 self._last_sent.pop(vehicle_id, None)
+        return await self._push_alerts(principal)
+
+    async def _push_alerts(self, principal: Principal) -> bool:
+        if self._alert_cursor is None:
+            return True
+        try:
+            events = await self._alerts(
+                principal, self._subscribed, self._alert_cursor, self._alert_after_id
+            )
+        except Exception:
+            logger.exception("Tracking WebSocket alert poll failed.")
+            return True
+        for event in events:
+            if not await self._send(event.payload):
+                return False
+            # Keyset cursor: the next poll continues after (created_at, id),
+            # so alerts beyond the per-poll limit are sent on later polls.
+            self._alert_cursor = event.created_at
+            self._alert_after_id = event.alert_id
         return True
 
 

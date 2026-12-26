@@ -659,3 +659,77 @@ async def test_offline_alerts_from_device_state_with_scope_cooldown_and_recovery
     acl_entries = (acl or "{}").strip("{}").split(",")
     assert all(not entry.startswith("=") for entry in acl_entries)
     assert any(entry.startswith("sajo_vts_app=X/") for entry in acl_entries)
+
+
+async def test_offline_worker_marks_current_positions_offline_and_recovers(
+    client, platform_admin
+):
+    company, session = await _company(
+        client, platform_admin, email="offline-mark@co.in", name="Offline Mark"
+    )
+    token = session["access_token"]
+    headers = bearer(token)
+    vehicle, device = await _vehicle_device(
+        client, token, registration="KA01OM3001", imei="761111111111111", traccar_device_id=1301
+    )
+    await _assign(client, token, device["id"], vehicle["id"])
+    await _create_rule(
+        client,
+        headers,
+        name="Offline 10 min",
+        alert_type="offline",
+        severity="high",
+        threshold={"offline_minutes": 10},
+        cooldown_seconds=3600,
+    )
+    device_id = uuid.UUID(device["id"])
+
+    def status() -> str:
+        row = fetch_one(
+            "SELECT status FROM current_positions WHERE device_id = %s", (device_id,)
+        )
+        assert row is not None
+        return row[0]
+
+    def alert_count() -> int:
+        row = fetch_one(
+            "SELECT count(*) FROM alerts WHERE tenant_id = %s AND alert_type = 'offline'",
+            (uuid.UUID(company["id"]),),
+        )
+        assert row is not None
+        return int(row[0])
+
+    t0 = NOW
+    await _ingest(position_id=13001, traccar_device_id=1301, fix_time=t0, speed_knots=10.0)
+    assert status() == "moving"
+
+    # Before the threshold the position stays as it was.
+    assert await evaluate_offline_alerts(now=t0 + timedelta(minutes=9)) == 0
+    assert status() == "moving"
+
+    # At the threshold: one alert, and the position is marked offline.
+    assert await evaluate_offline_alerts(now=t0 + timedelta(minutes=10)) == 1
+    assert status() == "offline"
+    row = fetch_one(
+        "SELECT fix_time, updated_at FROM current_positions WHERE device_id = %s",
+        (device_id,),
+    )
+    assert row is not None
+    assert row[0] == t0
+    assert row[1] == t0 + timedelta(minutes=10)
+
+    # A repeat scan keeps the offline status and creates no new alert.
+    assert await evaluate_offline_alerts(now=t0 + timedelta(minutes=11)) == 0
+    assert status() == "offline"
+    assert alert_count() == 1
+
+    # A new fix restores the derived movement status.
+    t1 = t0 + timedelta(minutes=20)
+    await _ingest(position_id=13002, traccar_device_id=1301, fix_time=t1, speed_knots=10.0)
+    assert status() == "moving"
+
+    # The threshold is reached again at t1+10. The alert is in cooldown, but
+    # the position is still marked offline.
+    assert await evaluate_offline_alerts(now=t1 + timedelta(minutes=10)) == 0
+    assert status() == "offline"
+    assert alert_count() == 1

@@ -63,8 +63,8 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   `POST /api/v1/devices/{id}/sync` links older local devices.
 - Live positions: `.venv/Scripts/python -m app.workers.traccar_consumer` runs the server-side
   WebSocket consumer and stores positions and current positions. The browser WebSocket
-  `/ws/tracking` sends current positions for subscribed tenant vehicles. Live map UI and
-  event processing are pending.
+  `/ws/tracking` sends current positions and new alerts for subscribed tenant vehicles.
+  Live map UI and event processing are pending.
 - Trip detection runs inside position ingestion. It creates `trips`, `trip_points` and
   `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
   `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
@@ -72,8 +72,10 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   `/api/v1/alerts/rules`. Overspeed rules are evaluated on position ingestion, inside the
   ingestion transaction. Offline rules are evaluated by a periodic worker:
   `.venv/Scripts/python -m app.workers.alert_worker` (every
-  `ALERT_OFFLINE_SCAN_SECONDS`, default 60 s). Cooldown is per rule and vehicle. Other
-  alert types, notifications and delivery logs are pending.
+  `ALERT_OFFLINE_SCAN_SECONDS`, default 60 s). Cooldown is per rule and vehicle. The
+  offline worker marks `current_positions.status` as `offline` when a rule threshold is
+  reached, and a new fix clears it. Other alert types, notifications and delivery logs
+  are pending.
 
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 

@@ -4,7 +4,9 @@ Overspeed rules run inside the position ingestion transaction for each newer
 fix of an assigned device. Offline rules run in a periodic worker
 (`app.workers.alert_worker`): it lists tenants with active offline rules
 through a SECURITY DEFINER function, then evaluates each tenant in its own
-transaction with the tenant RLS context.
+transaction with the tenant RLS context. When an offline rule threshold is
+reached, the worker also marks the device's `current_positions.status` as
+`offline`; the next ingested fix restores the derived movement status.
 
 Cooldown is per rule and vehicle: a new alert is suppressed when an alert for
 the same rule and vehicle already exists with `occurred_at` at or after
@@ -26,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import apply_db_context, get_session_factory
 from app.models.alerts import Alert, AlertRule
 from app.repositories import alerts as repo
+from app.repositories import tracking as tracking_repo
 from app.repositories import trips as trips_repo
 
 logger = logging.getLogger(__name__)
@@ -212,6 +215,7 @@ async def _evaluate_offline_for_tenant(
     alerts: list[Alert] = []
     for device, vehicle in devices:
         last_comm = _utc(device.last_communication_at)
+        is_offline = False
         for rule in rules:
             if rule.vehicle_id is not None and rule.vehicle_id != vehicle.id:
                 continue
@@ -222,6 +226,7 @@ async def _evaluate_offline_for_tenant(
             occurred_at = last_comm + timedelta(minutes=minutes)
             if scan_time < occurred_at:
                 continue
+            is_offline = True
             if await _in_cooldown(
                 session,
                 tenant_id=tenant_id,
@@ -245,6 +250,14 @@ async def _evaluate_offline_for_tenant(
                         "last_communication_at": _iso(last_comm),
                     },
                 )
+            )
+        if is_offline:
+            await tracking_repo.mark_current_position_offline(
+                session,
+                tenant_id=tenant_id,
+                device_id=device.id,
+                last_comm=last_comm,
+                now=scan_time,
             )
     if alerts:
         session.add_all(alerts)

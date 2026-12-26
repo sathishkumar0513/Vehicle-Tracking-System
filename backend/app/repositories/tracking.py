@@ -9,10 +9,11 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.fleet import Vehicle, VehicleCategory
+from app.models.alerts import Alert
+from app.models.fleet import GpsDevice, Vehicle, VehicleCategory
 from app.models.tracking import CurrentPosition, Position
 
 
@@ -133,6 +134,75 @@ async def list_authorized_vehicle_ids(
         )
     )
     return set(rows)
+
+
+async def list_alerts_since(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_ids: set[uuid.UUID],
+    after_time: datetime,
+    after_id: uuid.UUID | None,
+    limit: int,
+) -> list[Alert]:
+    """Alerts after the (after_time, after_id) cursor for active vehicles.
+
+    When after_id is None the bound is inclusive (`created_at >= after_time`),
+    so the first poll after subscribe includes alerts created at that instant.
+    """
+    if not vehicle_ids:
+        return []
+    if after_id is None:
+        cursor = Alert.created_at >= after_time
+    else:
+        cursor = or_(
+            Alert.created_at > after_time,
+            and_(Alert.created_at == after_time, Alert.id > after_id),
+        )
+    rows = await session.scalars(
+        select(Alert)
+        .join(
+            Vehicle,
+            (Vehicle.tenant_id == Alert.tenant_id) & (Vehicle.id == Alert.vehicle_id),
+        )
+        .where(
+            Alert.tenant_id == tenant_id,
+            Alert.vehicle_id.in_(vehicle_ids),
+            cursor,
+            Vehicle.deleted_at.is_(None),
+        )
+        .order_by(Alert.created_at.asc(), Alert.id.asc())
+        .limit(limit)
+    )
+    return list(rows)
+
+
+async def mark_current_position_offline(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID,
+    last_comm: datetime,
+    now: datetime,
+) -> int:
+    """Set status offline only if the device has not reported since last_comm."""
+    result = await session.execute(
+        update(CurrentPosition)
+        .where(
+            CurrentPosition.tenant_id == tenant_id,
+            CurrentPosition.device_id == device_id,
+            CurrentPosition.status != "offline",
+            exists(
+                select(GpsDevice.id).where(
+                    GpsDevice.tenant_id == tenant_id,
+                    GpsDevice.id == device_id,
+                    GpsDevice.last_communication_at == last_comm,
+                )
+            ),
+        )
+        .values(status="offline", updated_at=now)
+    )
+    return int(result.rowcount or 0)
 
 
 async def list_current_states(
