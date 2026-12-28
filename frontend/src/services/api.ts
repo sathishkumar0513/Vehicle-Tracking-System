@@ -1,0 +1,209 @@
+import type {
+  AlertRead,
+  AuthResponse,
+  CurrentPositionRead,
+  Page,
+  Vehicle,
+} from "@/types/api";
+import {
+  clearSession,
+  getAccessToken,
+  getRefreshToken,
+  notifyUnauthorized,
+  saveSession,
+} from "@/services/session";
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "/api/v1").replace(/\/+$/, "");
+const VEHICLE_PAGE_SIZE = 100;
+const MAX_TRACKED_VEHICLES = 500;
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details: unknown;
+
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+interface RequestOptions {
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  body?: unknown;
+  token?: string | null;
+  skipRefresh?: boolean;
+}
+
+async function rawRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (options.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "network_error", "Cannot reach the server. Check that the API is running.");
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  const isJson = response.headers.get("content-type")?.includes("application/json") ?? false;
+  const payload: unknown = isJson ? await response.json().catch(() => null) : null;
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)
+      ?.error;
+    throw new ApiError(
+      response.status,
+      typeof error?.code === "string" ? error.code : "request_failed",
+      typeof error?.message === "string"
+        ? error.message
+        : `Request failed with status ${response.status}.`,
+      error?.details,
+    );
+  }
+  return payload as T;
+}
+
+let refreshPromise: Promise<AuthResponse> | null = null;
+
+export async function refreshSession(): Promise<AuthResponse> {
+  const token = getRefreshToken();
+  if (!token) {
+    throw new ApiError(401, "unauthenticated", "Please sign in.");
+  }
+  if (!refreshPromise) {
+    refreshPromise = rawRequest<AuthResponse>("/auth/refresh", {
+      method: "POST",
+      body: { refresh_token: token },
+    })
+      .then((auth) => {
+        saveSession(auth);
+        return auth;
+      })
+      .catch((error: unknown) => {
+        clearSession();
+        throw error;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+}
+
+function expireSession(): void {
+  clearSession();
+  notifyUnauthorized();
+}
+
+async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const firstToken = getAccessToken();
+  try {
+    return await rawRequest<T>(path, { ...options, token: firstToken });
+  } catch (error) {
+    const canRefresh =
+      error instanceof ApiError &&
+      error.status === 401 &&
+      !options.skipRefresh &&
+      getRefreshToken() !== null;
+    if (!canRefresh) {
+      throw error;
+    }
+    try {
+      await refreshSession();
+    } catch {
+      expireSession();
+      throw error;
+    }
+    try {
+      return await rawRequest<T>(path, { ...options, token: getAccessToken() });
+    } catch (retryError) {
+      if (retryError instanceof ApiError && retryError.status === 401) {
+        expireSession();
+      }
+      throw retryError;
+    }
+  }
+}
+
+export function loginRequest(email: string, password: string): Promise<AuthResponse> {
+  return rawRequest<AuthResponse>("/auth/login", {
+    method: "POST",
+    body: { email, password },
+  }).then((auth) => {
+    saveSession(auth);
+    return auth;
+  });
+}
+
+export async function logoutRequest(): Promise<void> {
+  const token = getRefreshToken();
+  if (token) {
+    try {
+      await rawRequest<void>("/auth/logout", {
+        method: "POST",
+        body: { refresh_token: token },
+      });
+    } catch {
+      // The local session is cleared even when the server cannot be reached.
+    }
+  }
+  clearSession();
+}
+
+export async function restoreSession(): Promise<AuthResponse | null> {
+  if (!getRefreshToken()) {
+    return null;
+  }
+  try {
+    return await refreshSession();
+  } catch {
+    // refreshSession already clears the stored session on failure.
+    return null;
+  }
+}
+
+export function fetchCurrentPositions(): Promise<CurrentPositionRead[]> {
+  return apiRequest<CurrentPositionRead[]>("/tracking/current");
+}
+
+export async function fetchActiveVehicles(): Promise<Vehicle[]> {
+  const items: Vehicle[] = [];
+  for (let page = 1; page <= MAX_TRACKED_VEHICLES / VEHICLE_PAGE_SIZE; page += 1) {
+    const result = await apiRequest<Page<Vehicle>>(
+      `/vehicles?status=active&page=${page}&page_size=${VEHICLE_PAGE_SIZE}`,
+    );
+    items.push(...result.items);
+    if (items.length >= result.total || result.items.length < VEHICLE_PAGE_SIZE) {
+      break;
+    }
+  }
+  return items.slice(0, MAX_TRACKED_VEHICLES);
+}
+
+export async function fetchRecentAlerts(pageSize = 25): Promise<AlertRead[]> {
+  const result = await apiRequest<Page<AlertRead>>(`/alerts?page_size=${pageSize}`);
+  return result.items;
+}
+
+export function trackingWebSocketUrl(): string {
+  const configured = (import.meta.env.VITE_WS_URL ?? "/ws/tracking").trim();
+  if (/^wss?:\/\//i.test(configured)) {
+    return configured;
+  }
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const path = configured.startsWith("/") ? configured : `/${configured}`;
+  return `${protocol}//${window.location.host}${path}`;
+}
