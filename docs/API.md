@@ -217,9 +217,11 @@ Tracking behaviour implemented now:
 |---|---|---|---|
 | GET | `/trips` | Implemented | List trips with filters. |
 | GET | `/trips/{id}` | Implemented | Trip detail with points and events. |
-| GET | `/drivers` | Pending | List drivers. |
-| POST | `/drivers` | Pending | Create driver. |
-| GET/PATCH/DELETE | `/drivers/{id}` | Pending | Detail, update, archive. |
+| GET | `/drivers` | Implemented | List drivers (search, status, pagination). |
+| POST | `/drivers` | Implemented | Create driver. |
+| GET | `/drivers/{id}` | Implemented | Driver detail. |
+| PATCH | `/drivers/{id}` | Implemented | Update driver. |
+| DELETE | `/drivers/{id}` | Implemented | Archive driver (soft delete). |
 | POST | `/drivers/{id}/assign` | Pending | Assign driver to vehicle. |
 | GET | `/geofences` | Pending | List geofences. |
 | POST | `/geofences` | Pending | Create circular or polygon geofence. |

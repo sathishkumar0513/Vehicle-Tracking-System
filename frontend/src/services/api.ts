@@ -11,6 +11,9 @@ import type {
   CurrentPositionRead,
   Device,
   DeviceAssignmentRead,
+  Driver,
+  DriverCreatePayload,
+  DriverUpdatePayload,
   DeviceCreatePayload,
   DeviceHealthResponse,
   DevicePayload,
@@ -255,6 +258,43 @@ export function updateVehicle(vehicleId: string, payload: VehiclePayload): Promi
 
 export function archiveVehicle(vehicleId: string): Promise<void> {
   return apiRequest<void>(`/vehicles/${vehicleId}`, { method: "DELETE" });
+}
+
+export interface DriverListParams {
+  search?: string;
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchDrivers({
+  search,
+  status,
+  page = 1,
+  pageSize = 25,
+}: DriverListParams = {}): Promise<Page<Driver>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (search) {
+    params.set("search", search);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  return apiRequest<Page<Driver>>(`/drivers?${params.toString()}`);
+}
+
+export function createDriver(payload: DriverCreatePayload): Promise<Driver> {
+  return apiRequest<Driver>("/drivers", { method: "POST", body: payload });
+}
+
+export function updateDriver(driverId: string, payload: DriverUpdatePayload): Promise<Driver> {
+  return apiRequest<Driver>(`/drivers/${driverId}`, { method: "PATCH", body: payload });
+}
+
+export function archiveDriver(driverId: string): Promise<void> {
+  return apiRequest<void>(`/drivers/${driverId}`, { method: "DELETE" });
 }
 
 export interface DeviceListParams {

@@ -6,6 +6,7 @@ import { AlertRulesPage } from "@/features/alerts/AlertRulesPage";
 import { AlertsPage } from "@/features/alerts/AlertsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
+import { DriversPage } from "@/features/drivers/DriversPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { TripsPage } from "@/features/trips/TripsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -55,6 +56,7 @@ function AuthenticatedApp() {
   const canTrack = can("tracking.read");
   const canReadVehicles = can("vehicles.read");
   const canReadDevices = can("devices.read");
+  const canReadDrivers = can("drivers.read");
   const canReadUsers = can("users.read");
   const canReadCompany = can("company.read");
   const canReadTrips = can("trips.read");
@@ -66,6 +68,7 @@ function AuthenticatedApp() {
       { allowed: canReadTrips, path: "/trips" },
       { allowed: canReadVehicles, path: "/vehicles" },
       { allowed: canReadDevices, path: "/devices" },
+      { allowed: canReadDrivers, path: "/drivers" },
       { allowed: canReadUsers, path: "/users" },
       { allowed: canReadCompany, path: "/settings" },
     ].find((module) => module.allowed)?.path ?? "";
@@ -90,6 +93,10 @@ function AuthenticatedApp() {
         <Route
           path="/devices"
           element={canReadDevices ? <DevicesPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/drivers"
+          element={canReadDrivers ? <DriversPage /> : <Navigate to={home} replace />}
         />
         <Route
           path="/users"

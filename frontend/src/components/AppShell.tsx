@@ -8,6 +8,7 @@ import {
   Settings,
   ShieldCheck,
   Truck,
+  User,
   Users,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
@@ -40,6 +41,7 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
   const canTrack = permissions.includes("tracking.read");
   const canReadVehicles = permissions.includes("vehicles.read");
   const canReadDevices = permissions.includes("devices.read");
+  const canReadDrivers = permissions.includes("drivers.read");
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
   const canReadUsers = permissions.includes("users.read");
@@ -75,6 +77,12 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
               <NavLink to="/devices" className={navLinkClass}>
                 <Cpu size={14} />
                 Devices
+              </NavLink>
+            ) : null}
+            {canReadDrivers ? (
+              <NavLink to="/drivers" className={navLinkClass}>
+                <User size={14} />
+                Drivers
               </NavLink>
             ) : null}
             {canReadTrips ? (

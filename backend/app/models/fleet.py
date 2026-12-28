@@ -199,3 +199,30 @@ class DeviceHealth(UUIDPrimaryKeyMixin, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class Driver(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "drivers"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_drivers_tenant_id_id"),
+        Index(
+            "uq_drivers_tenant_license_active",
+            "tenant_id",
+            "license_number",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL AND license_number IS NOT NULL"),
+        ),
+        Index("ix_drivers_tenant_id", "tenant_id"),
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_drivers_status_valid"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(40))
+    license_number: Mapped[str | None] = mapped_column(String(64))
+    license_expiry: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'active'"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

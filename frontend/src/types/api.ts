@@ -360,6 +360,36 @@ export interface RoleRead {
   permissions: string[];
 }
 
+export interface Driver {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  license_number: string | null;
+  license_expiry: string | null;
+  status: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DriverCreatePayload {
+  full_name: string;
+  phone: string | null;
+  license_number: string | null;
+  license_expiry: string | null;
+  status: string;
+  notes: string | null;
+}
+
+export interface DriverUpdatePayload {
+  full_name: string | null;
+  phone: string | null;
+  license_number: string | null;
+  license_expiry: string | null;
+  status: string | null;
+  notes: string | null;
+}
+
 export interface AlertFeedItem {
   id: string;
   vehicleId: string | null;

@@ -7,6 +7,7 @@ from app.api import (
     auth,
     companies,
     devices,
+    drivers,
     health,
     roles,
     tracking,
@@ -22,6 +23,7 @@ api_router.include_router(companies.router)
 api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(vehicles.router)
+api_router.include_router(drivers.router)
 api_router.include_router(devices.router)
 api_router.include_router(tracking.router)
 api_router.include_router(trips.router)
