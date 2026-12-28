@@ -85,7 +85,9 @@ Integration rules:
   (`traccar_unknown_device`) and ignored. Inactive or faulty devices are rejected.
 - Movement status rule: `moving` when motion is true or reported speed > 3 km/h; `stopped`
   when a speed is reported at or below 3 km/h, or motion/ignition is false; otherwise
-  `unknown`. `offline` is not set by ingestion yet.
+  `unknown`. Ingestion stores `external_power` and tracks `stopped_since` (the start of
+  the current stop run) on `current_positions`. `offline` is set only by the offline
+  alert worker.
 - Trip detection (`app/services/trip_service.py`) runs inside the ingestion transaction
   for newer fixes of an assigned device and stores the result in `trips`, `trip_points`
   and `trip_events`. See section 8 for the implemented rules.
@@ -95,16 +97,21 @@ Integration rules:
   objects and lists are dropped). Missing values stay NULL.
 - Unknown-device security events are written once per received position; throttling of
   repeated unknown devices is pending.
-- Alert evaluation (`app/services/alert_evaluation.py`): `overspeed` rules run inside the
-  ingestion transaction for newer fixes of an assigned device (savepoint isolates alert
-  failures). `offline` rules run in `app/workers/alert_worker.py` (run with
-  `.venv/Scripts/python -m app.workers.alert_worker`; default scan every 60 s) from
-  `gps_devices.last_communication_at`, in one tenant-RLS transaction per active company.
-  See section 10 and [API.md](API.md) section 10.
+- Alert evaluation (`app/services/alert_evaluation.py`): `overspeed`, `ignition_on`,
+  `ignition_off` and `power_disconnect` rules run inside the ingestion transaction for
+  newer fixes of an assigned device (savepoint isolates alert failures). Ignition and
+  power alerts compare the new fix with the previous stored state; the first fix never
+  alerts. `offline` and `unusual_stoppage` rules run in `app/workers/alert_worker.py`
+  (run with `.venv/Scripts/python -m app.workers.alert_worker`; default scan every 60 s)
+  in one tenant-RLS transaction per active company. Offline uses
+  `gps_devices.last_communication_at`; stoppage uses `current_positions.stopped_since`.
+  Every new alert creates notification records; `app/workers/notification_worker.py`
+  writes delivery logs for pending records. See section 10 and [API.md](API.md) section 10.
 
 Still pending: reconnect backfill, device health snapshots, event processing, REST event
-report, offline evaluation for other alert types, notifications, Redis live fan-out (the
-browser WebSocket gateway currently polls the database), partition maintenance worker.
+report, geofence/device-online/emergency alert evaluation, real notification providers,
+Redis live fan-out (the browser WebSocket gateway currently polls the database),
+partition maintenance worker.
 None of this has been run against a real Traccar server (Traccar is not installed
 locally).
 
@@ -261,14 +268,19 @@ Alert thresholds are per-company rules. Notifications record provider confirmati
 showing `delivered`.
 
 Implemented now: per-company rules (`alert_rules`) and alerts (`alerts`) with tenant RLS,
-rule CRUD, alert list/detail/acknowledge/resolve through `/api/v1/alerts`, and automatic
-evaluation for `overspeed` (inside position ingestion) and `offline` (periodic
-`app.workers.alert_worker`, default 60 s). Cooldown is per rule and vehicle. Offline
-alerts use `gps_devices.last_communication_at`; a device that never reported and devices
-without an active vehicle assignment are skipped. Offline evaluation also marks
-`current_positions.status = 'offline'`; a new fix clears it. New alerts for subscribed
-vehicles are sent as `alert` messages on `/ws/tracking`. Other alert types,
-notifications and delivery logs are still pending (see [API.md](API.md) section 10).
+rule CRUD, alert list/detail/acknowledge/resolve and `/alerts/{id}/notifications`
+through `/api/v1/alerts`. Automatic evaluation runs for `overspeed`, `ignition_on`,
+`ignition_off` and `power_disconnect` during position ingestion, and for `offline` and
+`unusual_stoppage` in the periodic `app.workers.alert_worker` (default 60 s). Cooldown is
+per rule and vehicle. Offline alerts use `gps_devices.last_communication_at`; stoppage
+alerts use `current_positions.stopped_since`; devices without an active vehicle
+assignment are skipped. Offline evaluation also marks `current_positions.status =
+'offline'`; a new fix clears it. New alerts for subscribed vehicles are sent as `alert`
+messages on `/ws/tracking`. Each new alert creates pending notification records;
+`app.workers.notification_worker` writes delivery logs (`in_app` succeeds, email/SMS/
+WhatsApp fail until a provider is configured). Geofence, device-online and emergency
+alert evaluation and real notification providers are still pending (see
+[API.md](API.md) section 10).
 
 ## 11. Testing with simulated GPS data
 

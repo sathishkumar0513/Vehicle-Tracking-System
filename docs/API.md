@@ -11,12 +11,14 @@ WebSocket: `/ws/tracking` (implemented).
 `/devices/{id}/assignments`, `/devices/{id}/health`, `/devices/{id}/sync`,
 `/tracking/current`, `/tracking/positions`, `/tracking/route`, `/tracking/trips`,
 `/trips`, `/trips/{id}`, `/alerts`, `/alerts/{id}`, `/alerts/{id}/acknowledge`,
-`/alerts/{id}/resolve`, `/alerts/rules` (list, create, get, patch, delete) and the
-WebSocket `/ws/tracking`.
-Vehicle documents, vehicle-level user permissions, drivers, geofences, notifications,
-reports and subscription endpoints arrive in later increments. Trip driver, start/end
-addresses, stop/overspeed/ignition events and per-company trip settings are pending.
-Automatic alert evaluation is implemented for `overspeed` (on position ingestion) and `offline` (periodic worker). Other alert types are pending.
+`/alerts/{id}/resolve`, `/alerts/{id}/notifications`, `/alerts/rules` (list, create, get,
+patch, delete) and the WebSocket `/ws/tracking`.
+Vehicle documents, vehicle-level user permissions, drivers, geofences, reports and
+subscription endpoints arrive in later increments. Trip driver, start/end addresses,
+stop/overspeed/ignition events and per-company trip settings are pending. Automatic
+alert evaluation is implemented for `overspeed`, `ignition_on`, `ignition_off` and
+`power_disconnect` (on position ingestion), and for `offline` and `unusual_stoppage`
+(periodic worker). Other alert types are pending.
 Error responses use the shape below; validation failures return 422 with `validation_error`.
 
 ## 1. Conventions
@@ -267,18 +269,17 @@ Trip behaviour implemented now:
 | GET | `/alerts/{id}` | Implemented | Alert detail. |
 | POST | `/alerts/{id}/acknowledge` | Implemented | Acknowledge an open alert. |
 | POST | `/alerts/{id}/resolve` | Implemented | Resolve an open or acknowledged alert. |
+| GET | `/alerts/{id}/notifications` | Implemented | Notification records and delivery logs for an alert. |
 | GET | `/alerts/rules` | Implemented | List rules (`type`, `is_active`, `vehicle_id`, pagination). |
 | POST | `/alerts/rules` | Implemented | Create rule with thresholds. |
 | GET | `/alerts/rules/{id}` | Implemented | Rule detail. |
 | PATCH | `/alerts/rules/{id}` | Implemented | Update thresholds, scope, active state. |
 | DELETE | `/alerts/rules/{id}` | Implemented | Soft delete rule (also sets `is_active` false). |
-| GET | `/notifications` | Pending | In-app notifications. |
+| GET | `/notifications` | Pending | Company-wide in-app notification inbox. |
 | POST | `/notifications/{id}/read` | Pending | Mark read. |
-| GET | `/alerts/{id}/deliveries` | Pending | Delivery status log. |
 
 Alert behaviour implemented now:
-- Automatic evaluation (implemented for `overspeed` and `offline`; no endpoint creates
-  alerts directly):
+- Automatic evaluation (no endpoint creates alerts directly):
   - `overspeed` runs during position ingestion for each newer fix of an assigned device
     (duplicates, older fixes and unassigned devices are skipped). A rule fires when the
     reported speed in km/h is greater than its `speed_kmh` threshold; equal speed does
@@ -300,6 +301,25 @@ Alert behaviour implemented now:
     sets `current_positions.status` to `offline` for the device, unless a newer fix
     already arrived. The next ingested fix restores the derived movement status. A
     device with no applicable offline rule is not marked offline.
+  - `unusual_stoppage` runs in the same worker loop every
+    `ALERT_OFFLINE_SCAN_SECONDS` (default 60 s). Each active company with an active
+    `unusual_stoppage` rule is processed in its own tenant-RLS transaction with a
+    per-tenant transaction lock. `current_positions.stopped_since` is the start of the
+    current stop run: the first stopped fix sets it, later stopped fixes keep it, and a
+    moving or unknown fix clears it. A rule fires when
+    `now - stopped_since >= stoppage_minutes`. `occurred_at` is
+    `stopped_since + stoppage_minutes`; `position_id` and `trip_id` are null; `details`
+    is `{"stoppage_minutes": ..., "stopped_since": "...Z"}`. Unassigned devices, archived
+    vehicles, inactive or deleted devices and deactivated companies are skipped.
+  - `ignition_on`, `ignition_off` and `power_disconnect` run during position ingestion
+    for each newer fix of an assigned device. They compare the new fix with the previous
+    stored state in `current_positions`: `ignition_on` needs previous ignition `false`
+    and new ignition `true`; `ignition_off` needs previous ignition `true` and new
+    `false`; `power_disconnect` needs previous external power `true` and new `false`.
+    The first fix for a device, missing values and repeated states create no alert.
+    `occurred_at` is the fix time, `position_id` is the fix, `trip_id` is the ongoing trip
+    if one exists, and `details` is `{"ignition": true|false}` or
+    `{"external_power": false}`.
   - Every matching active rule is evaluated: rules with `vehicle_id: null` apply to all
     vehicles, and a vehicle-scoped rule applies only to that vehicle. `severity` is copied
     from the rule when the alert is created.
@@ -308,11 +328,23 @@ Alert behaviour implemented now:
     `candidate occurred_at - cooldown_seconds`. With `cooldown_seconds: 0`, each
     qualifying overspeed fix alerts and each offline episode alerts once.
   - Automatic alerts start as `open`, have no acknowledgement or resolution fields, and
-    write no audit row because there is no user actor. No notification is sent yet.
-  - Pending: evaluation for `ignition_on`, `ignition_off`, `geofence_entry`,
-    `geofence_exit`, `power_disconnect`, `device_online`, `emergency` and
-    `unusual_stoppage`; device online status updates; notifications and delivery logs;
-    `vehicle_status` WebSocket messages.
+    write no audit row because there is no user actor.
+  - Every new automatic alert creates one pending notification record per channel in
+    `ALERT_NOTIFICATION_CHANNELS` (default `in_app`) in the same transaction. The
+    notification worker `.venv/Scripts/python -m app.workers.notification_worker`
+    (every `NOTIFICATION_SCAN_SECONDS`, default 15 s) dispatches pending records per
+    active company under tenant RLS and writes one delivery log per attempt. `in_app`
+    attempts are logged as succeeded and the notification becomes `sent` with `sent_at`.
+    Email, SMS and WhatsApp have no provider in Phase 1: the attempt is logged as failed
+    with provider `unconfigured`, and the notification becomes `failed` with
+    `No delivery provider is configured for this channel.` in `last_error`. No
+    notification is marked sent without a successful attempt.
+  - `GET /alerts/{id}/notifications` (permission `alerts.read`) returns the alert's
+    notification records, oldest first, each with `delivery_logs`. Unknown and
+    other-company alert IDs return 404.
+  - Pending: evaluation for `geofence_entry`, `geofence_exit`, `device_online` and
+    `emergency`; device online status updates; notification templates, real email, SMS
+    and WhatsApp providers, in-app read state and `vehicle_status` WebSocket messages.
 - Permissions: `alerts.read` (every company role) allows listing and reading alerts and
   rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete
   and alert acknowledge/resolve. A platform admin has neither permission and gets 403
@@ -348,13 +380,18 @@ Alert behaviour implemented now:
   alert_type, severity, status, occurred_at, position_id, message, details,
   acknowledged_by, acknowledged_at, resolved_by, resolved_at, created_at, updated_at}`.
   `registration_number` is `null` when the alert has no vehicle.
+- Notification item fields: `{id, alert_id, channel, status, attempts, last_error,
+  sent_at, created_at, updated_at, delivery_logs}`. `channel` is `in_app`, `email`, `sms`
+  or `whatsapp`; `status` is `pending`, `sent` or `failed`; `attempts` counts dispatch
+  tries. Delivery log fields: `{id, channel, provider, attempt, status,
+  provider_message_id, error, attempted_at, created_at}`; `status` is `succeeded` or
+  `failed`.
 - `POST /alerts/{id}/acknowledge` works only on an `open` alert: it sets status
   `acknowledged`, `acknowledged_by` and `acknowledged_at`. `POST /alerts/{id}/resolve`
   works on an `open` or `acknowledged` alert: it sets status `resolved`, `resolved_by`
   and `resolved_at`, and keeps existing acknowledgement fields. Any other state returns
   409 `invalid_alert_state` with the current status in `details.status`.
-- Pending: geofence scope on rules, `driver_id` on alerts, reminders, and notification
-  delivery.
+- Pending: geofence scope on rules, `driver_id` on alerts and reminders.
 
 ## 11. Reports
 

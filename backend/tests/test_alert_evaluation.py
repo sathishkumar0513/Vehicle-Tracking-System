@@ -7,7 +7,10 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 
-from app.services.alert_evaluation import evaluate_offline_alerts
+from app.services.alert_evaluation import (
+    evaluate_offline_alerts,
+    evaluate_stoppage_alerts,
+)
 from app.services.ingestion_service import ingest_traccar_position
 from tests.db_utils import app_connection, fetch_all, fetch_one, owner_dsn
 from tests.helpers import bearer, create_company_with_admin, create_vehicle, login_ok, register_device
@@ -67,6 +70,7 @@ def _payload(
     speed_knots: float,
     ignition: bool = True,
     motion: bool = True,
+    power: bool = True,
 ) -> dict:
     return {
         "id": position_id,
@@ -75,7 +79,7 @@ def _payload(
         "latitude": 12.9716,
         "longitude": 77.5946,
         "speed": speed_knots,
-        "attributes": {"ignition": ignition, "motion": motion},
+        "attributes": {"ignition": ignition, "motion": motion, "power": power},
     }
 
 
@@ -87,6 +91,7 @@ async def _ingest(
     speed_knots: float,
     ignition: bool = True,
     motion: bool = True,
+    power: bool = True,
 ):
     result = await ingest_traccar_position(
         _payload(
@@ -96,6 +101,7 @@ async def _ingest(
             speed_knots=speed_knots,
             ignition=ignition,
             motion=motion,
+            power=power,
         ),
         now=fix_time + timedelta(seconds=1),
     )
@@ -733,3 +739,531 @@ async def test_offline_worker_marks_current_positions_offline_and_recovers(
     assert await evaluate_offline_alerts(now=t1 + timedelta(minutes=10)) == 0
     assert status() == "offline"
     assert alert_count() == 1
+
+
+async def test_stoppage_alerts_from_stopped_state_with_scope_cooldown_and_recovery(
+    client, platform_admin
+):
+    company_a, session_a = await _company(
+        client, platform_admin, email="stoppage-a@co.in", name="Stoppage A"
+    )
+    token_a = session_a["access_token"]
+    headers_a = bearer(token_a)
+    company_b, session_b = await _company(
+        client, platform_admin, email="stoppage-b@co.in", name="Stoppage B"
+    )
+    token_b = session_b["access_token"]
+    company_c, session_c = await _company(
+        client, platform_admin, email="stoppage-c@co.in", name="Stoppage C"
+    )
+    token_c = session_c["access_token"]
+    platform_headers = bearer(platform_admin["access_token"])
+
+    vehicle_1, device_1 = await _vehicle_device(
+        client, token_a, registration="KA01ST4001", imei="771111111111111", traccar_device_id=1401
+    )
+    vehicle_2, device_2 = await _vehicle_device(
+        client, token_a, registration="KA01ST4002", imei="772222222222222", traccar_device_id=1402
+    )
+    vehicle_3, device_3 = await _vehicle_device(
+        client, token_a, registration="KA01ST4003", imei="773333333333333", traccar_device_id=1403
+    )
+    for device, vehicle in (
+        (device_1, vehicle_1),
+        (device_2, vehicle_2),
+        (device_3, vehicle_3),
+    ):
+        await _assign(client, token_a, device["id"], vehicle["id"])
+    vehicle_b, device_b = await _vehicle_device(
+        client, token_b, registration="KA01SB4004", imei="774444444444444", traccar_device_id=1404
+    )
+    await _assign(client, token_b, device_b["id"], vehicle_b["id"])
+    vehicle_c, device_c = await _vehicle_device(
+        client, token_c, registration="KA01SC4005", imei="775555555555555", traccar_device_id=1405
+    )
+    await _assign(client, token_c, device_c["id"], vehicle_c["id"])
+
+    global_rule = await _create_rule(
+        client,
+        headers_a,
+        name="Global stoppage",
+        alert_type="unusual_stoppage",
+        severity="high",
+        threshold={"stoppage_minutes": 5},
+        cooldown_seconds=3600,
+    )
+    v1_rule = await _create_rule(
+        client,
+        headers_a,
+        name="V1 stoppage",
+        alert_type="unusual_stoppage",
+        severity="low",
+        vehicle_id=vehicle_1["id"],
+        threshold={"stoppage_minutes": 2},
+        cooldown_seconds=0,
+    )
+    inactive_rule = await _create_rule(
+        client,
+        headers_a,
+        name="Inactive stoppage",
+        alert_type="unusual_stoppage",
+        threshold={"stoppage_minutes": 1},
+        is_active=False,
+    )
+    b_rule = await _create_rule(
+        client,
+        bearer(token_b),
+        name="B stoppage",
+        alert_type="unusual_stoppage",
+        threshold={"stoppage_minutes": 1},
+        cooldown_seconds=0,
+    )
+    c_rule = await _create_rule(
+        client,
+        bearer(token_c),
+        name="C stoppage",
+        alert_type="unusual_stoppage",
+        threshold={"stoppage_minutes": 1},
+        cooldown_seconds=0,
+    )
+
+    t0 = NOW
+    # V1 starts moving; V2, V3, B and C report a stopped fix at t0.
+    await _ingest(position_id=14001, traccar_device_id=1401, fix_time=t0, speed_knots=10.0)
+    for position_id, device_id in (
+        (14002, 1402),
+        (14003, 1403),
+        (14004, 1404),
+        (14005, 1405),
+    ):
+        await _ingest(
+            position_id=position_id,
+            traccar_device_id=device_id,
+            fix_time=t0,
+            speed_knots=0.0,
+            ignition=False,
+            motion=False,
+        )
+    unassign = await client.post(
+        f"/api/v1/devices/{device_3['id']}/unassign", headers=headers_a
+    )
+    assert unassign.status_code == 204, unassign.text
+    deactivate = await client.post(
+        f"/api/v1/companies/{company_c['id']}/deactivate", headers=platform_headers
+    )
+    assert deactivate.status_code == 200, deactivate.text
+
+    def count(tenant_id: str, rule_id: str, vehicle_id: str) -> int:
+        return _alert_counts().get((tenant_id, rule_id, vehicle_id), 0)
+
+    # V1 stops at t0+60: stopped_since is the fix time.
+    stop_v1 = t0 + timedelta(seconds=60)
+    await _ingest(
+        position_id=14006,
+        traccar_device_id=1401,
+        fix_time=stop_v1,
+        speed_knots=0.0,
+        ignition=False,
+        motion=False,
+    )
+    assert fetch_one(
+        "SELECT status, stopped_since FROM current_positions WHERE device_id = %s",
+        (uuid.UUID(device_1["id"]),),
+    ) == ("stopped", stop_v1)
+
+    # t0+2min: only company B's 1-minute rule fires (at t0+1min).
+    created = await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=2))
+    assert created == 1
+    assert count(company_a["id"], v1_rule["id"], vehicle_1["id"]) == 0
+    assert count(company_a["id"], global_rule["id"], vehicle_2["id"]) == 0
+    assert count(company_a["id"], inactive_rule["id"], vehicle_2["id"]) == 0
+    assert count(company_b["id"], b_rule["id"], vehicle_b["id"]) == 1
+    assert count(company_c["id"], c_rule["id"], vehicle_c["id"]) == 0
+
+    # t0+3min: V1's scoped 2-minute rule fires (stop_v1 + 2 min). A repeat
+    # scan creates nothing even though the rule cooldown is 0.
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=3)) == 1
+    assert count(company_a["id"], v1_rule["id"], vehicle_1["id"]) == 1
+    assert count(company_a["id"], global_rule["id"], vehicle_1["id"]) == 0
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=3)) == 0
+
+    # Another stopped fix keeps the original stopped_since.
+    await _ingest(
+        position_id=14007,
+        traccar_device_id=1401,
+        fix_time=t0 + timedelta(minutes=4),
+        speed_knots=0.0,
+        ignition=False,
+        motion=False,
+    )
+    assert fetch_one(
+        "SELECT status, stopped_since FROM current_positions WHERE device_id = %s",
+        (uuid.UUID(device_1["id"]),),
+    ) == ("stopped", stop_v1)
+
+    # t0+5min: global 5-minute rule fires for V2 (stopped since t0).
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=5)) == 1
+    assert count(company_a["id"], global_rule["id"], vehicle_2["id"]) == 1
+    assert count(company_a["id"], global_rule["id"], vehicle_1["id"]) == 0
+    # t0+6min: global rule fires for V1 (stop_v1 + 5 min), once.
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=6)) == 1
+    assert count(company_a["id"], global_rule["id"], vehicle_1["id"]) == 1
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=6)) == 0
+    assert fetch_one(
+        "SELECT count(*) FROM alerts WHERE rule_id IN (%s, %s)",
+        (uuid.UUID(inactive_rule["id"]), uuid.UUID(c_rule["id"])),
+    ) == (0,)
+
+    # V1 moves at t0+10min: stopped_since clears and no alert is created.
+    await _ingest(
+        position_id=14008,
+        traccar_device_id=1401,
+        fix_time=t0 + timedelta(minutes=10),
+        speed_knots=10.0,
+        ignition=True,
+        motion=True,
+    )
+    assert fetch_one(
+        "SELECT status, stopped_since FROM current_positions WHERE device_id = %s",
+        (uuid.UUID(device_1["id"]),),
+    ) == ("moving", None)
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=20)) == 0
+
+    # New stop episode at t0+30min: the scoped rule fires again at t0+32min.
+    restop = t0 + timedelta(minutes=30)
+    await _ingest(
+        position_id=14009,
+        traccar_device_id=1401,
+        fix_time=restop,
+        speed_knots=0.0,
+        ignition=False,
+        motion=False,
+    )
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=32)) == 1
+    assert count(company_a["id"], v1_rule["id"], vehicle_1["id"]) == 2
+    # The global candidate at t0+35min is inside its 3600 s cooldown.
+    assert await evaluate_stoppage_alerts(now=t0 + timedelta(minutes=36)) == 0
+    assert count(company_a["id"], global_rule["id"], vehicle_1["id"]) == 1
+
+    listed = await client.get(
+        "/api/v1/alerts",
+        params={
+            "type": "unusual_stoppage",
+            "vehicle_id": vehicle_1["id"],
+            "page_size": 100,
+        },
+        headers=headers_a,
+    )
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["total"] == 3
+    scoped = next(
+        row
+        for row in body["items"]
+        if row["rule_id"] == v1_rule["id"]
+        and parse_dt(row["occurred_at"]) == t0 + timedelta(minutes=3)
+    )
+    assert scoped["alert_type"] == "unusual_stoppage"
+    assert scoped["severity"] == "low"
+    assert scoped["status"] == "open"
+    assert scoped["vehicle_id"] == vehicle_1["id"]
+    assert scoped["registration_number"] == "KA01ST4001"
+    assert scoped["device_id"] == device_1["id"]
+    assert scoped["position_id"] is None
+    assert scoped["trip_id"] is None
+    assert scoped["message"] == "Vehicle has been stopped for at least 2 minutes."
+    assert scoped["details"] == {
+        "stoppage_minutes": 2,
+        "stopped_since": iso(stop_v1),
+    }
+    # Every stoppage alert (4 for A, 1 for B) has a pending in-app notification.
+    assert fetch_one(
+        "SELECT count(*) FROM notifications WHERE tenant_id = %s "
+        "AND channel = 'in_app' AND status = 'pending'",
+        (uuid.UUID(company_a["id"]),),
+    ) == (4,)
+    assert fetch_one(
+        "SELECT count(*) FROM notifications WHERE tenant_id = %s",
+        (uuid.UUID(company_b["id"]),),
+    ) == (1,)
+
+    # The worker lookup lists only active companies with an active stoppage
+    # rule, and the app role can call it without tenant context.
+    with app_connection() as conn:
+        rows = conn.execute(
+            "SELECT tenant_id FROM app_list_stoppage_rule_tenants()"
+        ).fetchall()
+    assert set(row[0] for row in rows) == {
+        uuid.UUID(company_a["id"]),
+        uuid.UUID(company_b["id"]),
+    }
+    functions = fetch_all(
+        "SELECT prosecdef, proconfig, proacl::text "
+        "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+        "WHERE n.nspname = 'public' AND proname = 'app_list_stoppage_rule_tenants'"
+    )
+    assert len(functions) == 1
+    secdef, config, acl = functions[0]
+    assert secdef is True
+    assert config is not None and any("search_path" in item for item in config)
+    acl_entries = (acl or "{}").strip("{}").split(",")
+    assert all(not entry.startswith("=") for entry in acl_entries)
+    assert any(entry.startswith("sajo_vts_app=X/") for entry in acl_entries)
+
+
+async def test_ignition_and_power_transition_alerts_from_ingested_positions(
+    client, platform_admin
+):
+    company_a, session_a = await _company(
+        client, platform_admin, email="ignition-a@co.in", name="Ignition A"
+    )
+    token_a = session_a["access_token"]
+    headers_a = bearer(token_a)
+    company_b, session_b = await _company(
+        client, platform_admin, email="ignition-b@co.in", name="Ignition B"
+    )
+    token_b = session_b["access_token"]
+    headers_b = bearer(token_b)
+
+    vehicle_1, device_1 = await _vehicle_device(
+        client, token_a, registration="KA01IG5001", imei="781111111111111", traccar_device_id=1501
+    )
+    vehicle_2, device_2 = await _vehicle_device(
+        client, token_a, registration="KA01IG5002", imei="782222222222222", traccar_device_id=1502
+    )
+    await _assign(client, token_a, device_1["id"], vehicle_1["id"])
+    await _assign(client, token_a, device_2["id"], vehicle_2["id"])
+    vehicle_b, device_b = await _vehicle_device(
+        client, token_b, registration="KA01IB5003", imei="783333333333333", traccar_device_id=1503
+    )
+    await _assign(client, token_b, device_b["id"], vehicle_b["id"])
+
+    ignition_on_rule = await _create_rule(
+        client,
+        headers_a,
+        name="A ignition on",
+        alert_type="ignition_on",
+        severity="high",
+        cooldown_seconds=0,
+    )
+    ignition_off_rule = await _create_rule(
+        client,
+        headers_a,
+        name="A ignition off",
+        alert_type="ignition_off",
+        severity="high",
+        cooldown_seconds=3600,
+    )
+    power_rule = await _create_rule(
+        client,
+        headers_a,
+        name="A power disconnect",
+        alert_type="power_disconnect",
+        severity="critical",
+        cooldown_seconds=0,
+    )
+    v2_ignition_off_rule = await _create_rule(
+        client,
+        headers_a,
+        name="V2 ignition off",
+        alert_type="ignition_off",
+        severity="low",
+        vehicle_id=vehicle_2["id"],
+        cooldown_seconds=0,
+    )
+    inactive_rule = await _create_rule(
+        client,
+        headers_a,
+        name="Inactive ignition on",
+        alert_type="ignition_on",
+        cooldown_seconds=0,
+        is_active=False,
+    )
+    b_ignition_on_rule = await _create_rule(
+        client,
+        bearer(token_b),
+        name="B ignition on",
+        alert_type="ignition_on",
+        cooldown_seconds=0,
+    )
+
+    def count(tenant_id: str, rule_id: str, vehicle_id: str) -> int:
+        return _alert_counts().get((tenant_id, rule_id, vehicle_id), 0)
+
+    t0 = NOW
+
+    async def v1_fix(position_id, offset_seconds, *, ignition, power):
+        moving = ignition
+        await _ingest(
+            position_id=position_id,
+            traccar_device_id=1501,
+            fix_time=t0 + timedelta(seconds=offset_seconds),
+            speed_knots=10.0 if moving else 0.0,
+            ignition=ignition,
+            motion=moving,
+            power=power,
+        )
+
+    # The first fix has no previous state, so it never creates an alert.
+    await v1_fix(15001, 0, ignition=True, power=True)
+    assert _alert_counts() == {}
+    # A repeated state does not alert either.
+    await v1_fix(15002, 10, ignition=True, power=True)
+    assert _alert_counts() == {}
+
+    # Ignition off at t0+20 creates one ignition_off alert.
+    await v1_fix(15003, 20, ignition=False, power=True)
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_1["id"]) == 1
+    await v1_fix(15004, 30, ignition=False, power=True)
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_1["id"]) == 1
+
+    # Ignition on at t0+3600 fires ignition_on. Ignition off exactly 3600 s
+    # after the first ignition_off alert (t0+20) is still in cooldown.
+    await v1_fix(15005, 3600, ignition=True, power=True)
+    assert count(company_a["id"], ignition_on_rule["id"], vehicle_1["id"]) == 1
+    await v1_fix(15006, 3620, ignition=False, power=True)
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_1["id"]) == 1
+
+    # After the cooldown passes, a new off transition alerts again.
+    await v1_fix(15007, 3630, ignition=True, power=True)
+    assert count(company_a["id"], ignition_on_rule["id"], vehicle_1["id"]) == 2
+    await v1_fix(15008, 3640, ignition=False, power=True)
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_1["id"]) == 2
+
+    # Power disconnect fires once per transition and again after restore.
+    await v1_fix(15009, 3645, ignition=True, power=True)
+    await v1_fix(15010, 3650, ignition=True, power=False)
+    assert count(company_a["id"], power_rule["id"], vehicle_1["id"]) == 1
+    await v1_fix(15011, 3660, ignition=True, power=False)
+    assert count(company_a["id"], power_rule["id"], vehicle_1["id"]) == 1
+    await v1_fix(15012, 3670, ignition=True, power=True)
+    await v1_fix(15013, 3680, ignition=True, power=False)
+    assert count(company_a["id"], power_rule["id"], vehicle_1["id"]) == 2
+
+    # V2: the scoped ignition_off rule has cooldown 0, the global rule has
+    # 3600 s. Both fire on the first off transition; only the scoped rule fires
+    # on a later off transition inside the global cooldown.
+    async def v2_fix(position_id, offset_seconds, *, ignition):
+        await _ingest(
+            position_id=position_id,
+            traccar_device_id=1502,
+            fix_time=t0 + timedelta(seconds=offset_seconds),
+            speed_knots=10.0 if ignition else 0.0,
+            ignition=ignition,
+            motion=ignition,
+            power=True,
+        )
+
+    # A fix without ignition/power values leaves the previous state unknown, so
+    # the first reported True does not create an ignition_on alert for V2.
+    bare = await ingest_traccar_position(
+        {
+            "id": 15022,
+            "deviceId": 1502,
+            "fixTime": iso(t0 - timedelta(seconds=20)),
+            "latitude": 12.9716,
+            "longitude": 77.5946,
+            "speed": 0.0,
+            "attributes": {},
+        },
+        now=t0 - timedelta(seconds=19),
+    )
+    assert bare.status == "ingested"
+    assert count(company_a["id"], ignition_on_rule["id"], vehicle_2["id"]) == 0
+    await v2_fix(15014, 0, ignition=True)
+    assert count(company_a["id"], ignition_on_rule["id"], vehicle_2["id"]) == 0
+    await v2_fix(15015, 10, ignition=False)
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_2["id"]) == 1
+    assert count(company_a["id"], v2_ignition_off_rule["id"], vehicle_2["id"]) == 1
+    await v2_fix(15016, 20, ignition=True)
+    assert count(company_a["id"], ignition_on_rule["id"], vehicle_2["id"]) == 1
+    await v2_fix(15017, 30, ignition=False)
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_2["id"]) == 1
+    assert count(company_a["id"], v2_ignition_off_rule["id"], vehicle_2["id"]) == 2
+    assert count(company_a["id"], inactive_rule["id"], vehicle_2["id"]) == 0
+
+    # An unassigned device and an older fix never create transition alerts.
+    unassign = await client.post(
+        f"/api/v1/devices/{device_2['id']}/unassign", headers=headers_a
+    )
+    assert unassign.status_code == 204, unassign.text
+    await v2_fix(15018, 40, ignition=True)
+    assert count(company_a["id"], ignition_on_rule["id"], vehicle_2["id"]) == 1
+    older = await ingest_traccar_position(
+        _payload(
+            position_id=15019,
+            traccar_device_id=1501,
+            fix_time=t0 + timedelta(seconds=3675),
+            speed_knots=0.0,
+            ignition=False,
+            motion=False,
+            power=False,
+        ),
+        now=t0 + timedelta(seconds=3700),
+    )
+    assert older.status == "ingested"
+    assert older.current_updated is False
+    assert count(company_a["id"], ignition_off_rule["id"], vehicle_1["id"]) == 2
+    assert count(company_a["id"], power_rule["id"], vehicle_1["id"]) == 2
+
+    # Company B alerts only for its own vehicle.
+    await _ingest(
+        position_id=15020,
+        traccar_device_id=1503,
+        fix_time=t0,
+        speed_knots=0.0,
+        ignition=False,
+        motion=False,
+    )
+    await _ingest(
+        position_id=15021,
+        traccar_device_id=1503,
+        fix_time=t0 + timedelta(seconds=10),
+        speed_knots=10.0,
+        ignition=True,
+        motion=True,
+    )
+    assert count(company_b["id"], b_ignition_on_rule["id"], vehicle_b["id"]) == 1
+    b_alerts = await client.get("/api/v1/alerts", headers=headers_b)
+    assert b_alerts.status_code == 200
+    assert b_alerts.json()["total"] == 1
+
+    # Alert payload for one transition alert.
+    listed = await client.get(
+        "/api/v1/alerts",
+        params={"type": "ignition_off", "vehicle_id": vehicle_1["id"], "page_size": 100},
+        headers=headers_a,
+    )
+    assert listed.status_code == 200, listed.text
+    items = listed.json()["items"]
+    first = next(
+        row
+        for row in items
+        if row["rule_id"] == ignition_off_rule["id"]
+        and parse_dt(row["occurred_at"]) == t0 + timedelta(seconds=20)
+    )
+    assert first["alert_type"] == "ignition_off"
+    assert first["severity"] == "high"
+    assert first["status"] == "open"
+    assert first["vehicle_id"] == vehicle_1["id"]
+    assert first["registration_number"] == "KA01IG5001"
+    assert first["device_id"] == device_1["id"]
+    assert first["position_id"] is not None
+    assert first["message"] == "Ignition turned off."
+    assert first["details"] == {"ignition": False}
+
+    power_listed = await client.get(
+        "/api/v1/alerts",
+        params={"type": "power_disconnect", "vehicle_id": vehicle_1["id"]},
+        headers=headers_a,
+    )
+    assert power_listed.status_code == 200, power_listed.text
+    assert power_listed.json()["total"] == 2
+    power_alert = next(
+        row
+        for row in power_listed.json()["items"]
+        if parse_dt(row["occurred_at"]) == t0 + timedelta(seconds=3650)
+    )
+    assert power_alert["message"] == "External power disconnected."
+    assert power_alert["details"] == {"external_power": False}
+    assert power_alert["severity"] == "critical"

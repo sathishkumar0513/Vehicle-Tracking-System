@@ -12,8 +12,9 @@ from datetime import datetime
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.alerts import Alert, AlertRule
+from app.models.alerts import Alert, AlertRule, Notification, NotificationDeliveryLog
 from app.models.fleet import DeviceAssignment, GpsDevice, Vehicle
+from app.models.tracking import CurrentPosition
 
 
 def _rule_vehicle_join():
@@ -180,6 +181,72 @@ async def list_offline_candidates(
         )
     )
     return [(row[0], row[1]) for row in rows.all()]
+
+
+async def list_stoppage_candidates(
+    session: AsyncSession, *, tenant_id: uuid.UUID
+) -> list[tuple[CurrentPosition, Vehicle]]:
+    """Active assigned vehicles whose current position is stopped."""
+    rows = await session.execute(
+        select(CurrentPosition, Vehicle)
+        .join(
+            Vehicle,
+            (Vehicle.tenant_id == CurrentPosition.tenant_id)
+            & (Vehicle.id == CurrentPosition.vehicle_id),
+        )
+        .join(
+            GpsDevice,
+            (GpsDevice.tenant_id == CurrentPosition.tenant_id)
+            & (GpsDevice.id == CurrentPosition.device_id),
+        )
+        .where(
+            CurrentPosition.tenant_id == tenant_id,
+            CurrentPosition.vehicle_id.is_not(None),
+            CurrentPosition.status == "stopped",
+            CurrentPosition.stopped_since.is_not(None),
+            Vehicle.deleted_at.is_(None),
+            GpsDevice.status == "active",
+            GpsDevice.deleted_at.is_(None),
+        )
+    )
+    return [(row[0], row[1]) for row in rows.all()]
+
+
+async def list_notifications_for_alert(
+    session: AsyncSession, *, tenant_id: uuid.UUID, alert_id: uuid.UUID
+) -> list[Notification]:
+    rows = await session.scalars(
+        select(Notification)
+        .where(
+            Notification.tenant_id == tenant_id,
+            Notification.alert_id == alert_id,
+        )
+        .order_by(Notification.created_at.asc(), Notification.id.asc())
+    )
+    return list(rows)
+
+
+async def list_delivery_logs_for_notifications(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    notification_ids: list[uuid.UUID],
+) -> list[NotificationDeliveryLog]:
+    if not notification_ids:
+        return []
+    rows = await session.scalars(
+        select(NotificationDeliveryLog)
+        .where(
+            NotificationDeliveryLog.tenant_id == tenant_id,
+            NotificationDeliveryLog.notification_id.in_(notification_ids),
+        )
+        .order_by(
+            NotificationDeliveryLog.attempted_at.asc(),
+            NotificationDeliveryLog.attempt.asc(),
+            NotificationDeliveryLog.id.asc(),
+        )
+    )
+    return list(rows)
 
 
 async def get_alert_with_vehicle(

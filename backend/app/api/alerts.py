@@ -11,7 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import Principal, ensure_tenant, get_meta, require_permission
 from app.core.db import get_db
 from app.core.request_meta import RequestMeta
-from app.schemas.alert import AlertRead, AlertRuleCreate, AlertRuleRead, AlertRuleUpdate
+from app.schemas.alert import (
+    AlertRead,
+    AlertRuleCreate,
+    AlertRuleRead,
+    AlertRuleUpdate,
+    NotificationRead,
+)
 from app.schemas.common import Page
 from app.services import alert_service
 
@@ -144,6 +150,18 @@ async def get_alert(
 ) -> AlertRead:
     tenant_id = ensure_tenant(principal)
     return await alert_service.get_alert(session, tenant_id=tenant_id, alert_id=alert_id)
+
+
+@router.get("/{alert_id}/notifications", response_model=list[NotificationRead])
+async def list_alert_notifications(
+    alert_id: uuid.UUID,
+    principal: Principal = Depends(require_permission("alerts.read")),
+    session: AsyncSession = Depends(get_db),
+) -> list[NotificationRead]:
+    tenant_id = ensure_tenant(principal)
+    return await alert_service.list_alert_notifications(
+        session, tenant_id=tenant_id, alert_id=alert_id
+    )
 
 
 @router.post("/{alert_id}/acknowledge", response_model=AlertRead)

@@ -46,8 +46,13 @@ class Settings(BaseSettings):
     traccar_ws_backoff_max_seconds: float = 60.0
     position_future_skew_seconds: int = 300
 
-    # Offline alert worker scan interval.
+    # Alert worker scan interval (offline and unusual stoppage evaluation).
     alert_offline_scan_seconds: int = 60
+
+    # Notification records created for each new alert (comma-separated channels).
+    # Only `in_app` has a delivery handler in Phase 1; other channels fail honestly.
+    alert_notification_channels: str = "in_app"
+    notification_scan_seconds: int = 15
 
     # Browser live tracking WebSocket.
     tracking_ws_auth_timeout_seconds: float = 10.0

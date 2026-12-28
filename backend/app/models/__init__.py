@@ -1,6 +1,6 @@
 """Model exports. Importing this package registers all tables on Base.metadata."""
 
-from app.models.alerts import Alert, AlertRule
+from app.models.alerts import Alert, AlertRule, Notification, NotificationDeliveryLog
 from app.models.audit import AuditLog, LoginHistory, SecurityEvent
 from app.models.base import Base
 from app.models.fleet import (
@@ -36,6 +36,8 @@ __all__ = [
     "GpsDevice",
     "LoginHistory",
     "Membership",
+    "Notification",
+    "NotificationDeliveryLog",
     "Permission",
     "Position",
     "RefreshToken",

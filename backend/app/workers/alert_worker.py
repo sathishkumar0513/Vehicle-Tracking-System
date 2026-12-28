@@ -1,13 +1,14 @@
-"""Standalone periodic offline alert worker.
+"""Standalone periodic alert worker: offline and unusual stoppage rules.
 
 Run from backend/:
 
     .venv/Scripts/python -m app.workers.alert_worker
 
 Every `ALERT_OFFLINE_SCAN_SECONDS` (default 60 s) the worker evaluates active
-offline rules for active companies, creates alerts and marks stale
-`current_positions.status` as `offline` under tenant RLS. Overspeed alerts
-are created by the ingestion path and do not need this worker.
+offline and unusual stoppage rules for active companies under tenant RLS and
+creates alerts. Offline evaluation also marks stale `current_positions.status`
+as `offline`. Overspeed, ignition and power alerts are created by the
+ingestion path and do not need this worker.
 """
 
 from __future__ import annotations
@@ -18,7 +19,10 @@ import signal
 
 from app.core.config import get_settings
 from app.core.db import dispose_engine
-from app.services.alert_evaluation import evaluate_offline_alerts
+from app.services.alert_evaluation import (
+    evaluate_offline_alerts,
+    evaluate_stoppage_alerts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +39,7 @@ async def main() -> None:
         except (NotImplementedError, RuntimeError):
             pass  # Windows event loop does not support signal handlers.
 
-    logger.info("Alert worker started; offline scan every %s s.", interval)
+    logger.info("Alert worker started; offline and stoppage scan every %s s.", interval)
     try:
         while not stop_event.is_set():
             try:
@@ -44,6 +48,12 @@ async def main() -> None:
                     logger.info("Offline alert scan created %s alert(s).", created)
             except Exception:
                 logger.exception("Offline alert scan failed.")
+            try:
+                created = await evaluate_stoppage_alerts()
+                if created:
+                    logger.info("Stoppage alert scan created %s alert(s).", created)
+            except Exception:
+                logger.exception("Stoppage alert scan failed.")
             try:
                 await asyncio.wait_for(stop_event.wait(), timeout=interval)
             except asyncio.TimeoutError:

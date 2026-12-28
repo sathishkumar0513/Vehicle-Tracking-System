@@ -112,8 +112,8 @@ Details are in [GPS-INTEGRATION.md](GPS-INTEGRATION.md).
 | Traccar WebSocket consumer | Long-running worker | Reconnect with backoff; dedupe; store raw mapped positions |
 | Device status sync | Periodic (e.g. 60 s) | Traccar device status/last update; offline detection |
 | Trip detection | Phase 1: in the ingestion transaction | Gap validation; scheduled/on-demand builder and per-company thresholds pending |
-| Alert evaluation | Overspeed: on position ingestion. Offline: periodic worker `app.workers.alert_worker` (default 60 s). | Phase 1 evaluates `overspeed` and `offline` rules with per-rule/vehicle cooldown. The offline scan also marks stale `current_positions.status` as `offline`. New alerts are pushed to subscribed vehicles on `/ws/tracking`. Other types (ignition, geofence, power, emergency, stoppage) are pending. Notifications are pending |
-| Notification dispatch | On alert | Records provider confirmation; no false "delivered" state |
+| Alert evaluation | Overspeed, ignition and power-disconnect: on position ingestion. Offline and unusual stoppage: periodic worker `app.workers.alert_worker` (default 60 s). | Phase 1 evaluates `overspeed`, `ignition_on`, `ignition_off`, `power_disconnect`, `offline` and `unusual_stoppage` rules with per-rule/vehicle cooldown. The offline scan also marks stale `current_positions.status` as `offline`. New alerts are pushed to subscribed vehicles on `/ws/tracking` and create pending notification records. Other types (geofence, device online, emergency) are pending |
+| Notification dispatch | Pending notification records, periodic worker `app.workers.notification_worker` (default 15 s) | Writes one delivery log per attempt. `in_app` is marked sent; email, SMS and WhatsApp fail honestly until a provider is configured. No false "delivered" state |
 | Report generation/export | On request/schedule | PDF and Excel stored in S3 (prod) or local exports (dev) |
 | Retention/partition manager | Daily | Creates future position partitions, drops expired ones by policy |
 

@@ -1,17 +1,27 @@
-"""Automatic alert evaluation for overspeed and offline rules.
+"""Automatic alert evaluation for position and device-state rules.
 
-Overspeed rules run inside the position ingestion transaction for each newer
-fix of an assigned device. Offline rules run in a periodic worker
-(`app.workers.alert_worker`): it lists tenants with active offline rules
-through a SECURITY DEFINER function, then evaluates each tenant in its own
-transaction with the tenant RLS context. When an offline rule threshold is
-reached, the worker also marks the device's `current_positions.status` as
-`offline`; the next ingested fix restores the derived movement status.
+Position rules run inside the position ingestion transaction for each newer
+fix of an assigned device: `overspeed` above a threshold and state transitions
+`ignition_on`, `ignition_off` and `power_disconnect` (the first fix for a device
+has no previous state, so it never creates a transition alert).
+
+Periodic rules run in `app.workers.alert_worker`: it lists tenants with active
+rules through SECURITY DEFINER functions, then evaluates each tenant in its own
+transaction with the tenant RLS context.
+
+- `offline`: when `now - last_communication_at >= offline_minutes`, the worker
+  also marks `current_positions.status` as `offline`; the next fix restores the
+  derived movement status.
+- `unusual_stoppage`: when `now - stopped_since >= stoppage_minutes`, where
+  `stopped_since` is the start of the current stop run tracked on
+  `current_positions`.
 
 Cooldown is per rule and vehicle: a new alert is suppressed when an alert for
 the same rule and vehicle already exists with `occurred_at` at or after
-`candidate occurred_at - cooldown_seconds`. So `cooldown_seconds = 0` still
-creates one alert per overspeed fix and one alert per offline episode.
+`candidate occurred_at - cooldown_seconds`.
+
+Every new alert gets notification records in the same transaction
+(`app.services.notification_service`).
 """
 
 from __future__ import annotations
@@ -20,7 +30,7 @@ import logging
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +40,7 @@ from app.models.alerts import Alert, AlertRule
 from app.repositories import alerts as repo
 from app.repositories import tracking as tracking_repo
 from app.repositories import trips as trips_repo
+from app.services import notification_service
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +95,17 @@ def _new_alert(
         message=message,
         details=details,
     )
+
+
+async def _store_alerts(session: AsyncSession, alerts: list[Alert]) -> None:
+    """Insert alerts, flush so IDs exist, and add their notification records."""
+    if not alerts:
+        return
+    session.add_all(alerts)
+    # Flush here so insert errors roll back inside the ingestion savepoint and
+    # notification rows can reference the alert IDs.
+    await session.flush()
+    notification_service.add_alert_notifications(session, alerts)
 
 
 async def _in_cooldown(
@@ -160,24 +182,151 @@ async def evaluate_overspeed(
                 details={"speed_kmh": round(speed, 2), "threshold_kmh": raw_limit},
             )
         )
-    if alerts:
-        session.add_all(alerts)
-        # Flush here so insert errors roll back inside the ingestion savepoint.
-        await session.flush()
+    await _store_alerts(session, alerts)
     return len(alerts)
 
 
-async def evaluate_offline_alerts(*, now: datetime | None = None) -> int:
-    """Scan devices with active offline rules in every active company.
-
-    Returns the number of alerts created. One failing tenant is logged and
-    does not stop the other tenants.
-    """
-    scan_time = _utc(now) if now is not None else datetime.now(timezone.utc)
-    async with get_session_factory()() as lookup:
-        result = await lookup.scalars(
-            text("SELECT tenant_id FROM app_list_offline_rule_tenants()")
+def _state_changes(
+    *,
+    previous_ignition: bool | None,
+    ignition: bool | None,
+    previous_external_power: bool | None,
+    external_power: bool | None,
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return (alert_type, message, details) for reported state transitions."""
+    changes: list[tuple[str, str, dict[str, Any]]] = []
+    if previous_ignition is False and ignition is True:
+        changes.append(("ignition_on", "Ignition turned on.", {"ignition": True}))
+    if previous_ignition is True and ignition is False:
+        changes.append(("ignition_off", "Ignition turned off.", {"ignition": False}))
+    if previous_external_power is True and external_power is False:
+        changes.append(
+            (
+                "power_disconnect",
+                "External power disconnected.",
+                {"external_power": False},
+            )
         )
+    return changes
+
+
+async def evaluate_state_changes(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    device_id: uuid.UUID,
+    position_id: uuid.UUID,
+    fix_time: datetime,
+    previous_ignition: bool | None,
+    ignition: bool | None,
+    previous_external_power: bool | None,
+    external_power: bool | None,
+) -> int:
+    """Create ignition and power alerts for one newer fix. Runs under tenant RLS."""
+    changes = _state_changes(
+        previous_ignition=previous_ignition,
+        ignition=ignition,
+        previous_external_power=previous_external_power,
+        external_power=external_power,
+    )
+    if not changes:
+        return 0
+    occurred_at = _utc(fix_time)
+    alerts: list[Alert] = []
+    trip_id: uuid.UUID | None = None
+    trip_loaded = False
+    for alert_type, message, details in changes:
+        rules = await repo.list_active_rules_for_type(
+            session,
+            tenant_id=tenant_id,
+            alert_type=alert_type,
+            vehicle_id=vehicle_id,
+        )
+        for rule in rules:
+            if await _in_cooldown(
+                session,
+                tenant_id=tenant_id,
+                rule=rule,
+                vehicle_id=vehicle_id,
+                occurred_at=occurred_at,
+            ):
+                continue
+            if not trip_loaded:
+                trip = await trips_repo.get_ongoing_trip(
+                    session, tenant_id=tenant_id, vehicle_id=vehicle_id
+                )
+                trip_id = trip.id if trip is not None else None
+                trip_loaded = True
+            alerts.append(
+                _new_alert(
+                    tenant_id=tenant_id,
+                    rule=rule,
+                    vehicle_id=vehicle_id,
+                    device_id=device_id,
+                    trip_id=trip_id,
+                    position_id=position_id,
+                    occurred_at=occurred_at,
+                    message=message,
+                    details=details,
+                )
+            )
+    await _store_alerts(session, alerts)
+    return len(alerts)
+
+
+async def evaluate_position_alerts(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    device_id: uuid.UUID,
+    position_id: uuid.UUID,
+    fix_time: datetime,
+    speed_kmh: float | None,
+    previous_ignition: bool | None,
+    ignition: bool | None,
+    previous_external_power: bool | None,
+    external_power: bool | None,
+) -> int:
+    """Evaluate overspeed and state-transition rules for one newer fix."""
+    created = 0
+    if speed_kmh is not None:
+        created += await evaluate_overspeed(
+            session,
+            tenant_id=tenant_id,
+            vehicle_id=vehicle_id,
+            device_id=device_id,
+            position_id=position_id,
+            fix_time=fix_time,
+            speed_kmh=speed_kmh,
+        )
+    created += await evaluate_state_changes(
+        session,
+        tenant_id=tenant_id,
+        vehicle_id=vehicle_id,
+        device_id=device_id,
+        position_id=position_id,
+        fix_time=fix_time,
+        previous_ignition=previous_ignition,
+        ignition=ignition,
+        previous_external_power=previous_external_power,
+        external_power=external_power,
+    )
+    return created
+
+
+async def _evaluate_rule_tenants(
+    *,
+    lookup_sql: str,
+    lock_prefix: str,
+    scan_time: datetime,
+    evaluate: Callable[..., Awaitable[int]],
+) -> int:
+    """Run `evaluate` once per active tenant returned by `lookup_sql`."""
+    # lookup_sql is an internal SQL constant, never request input.
+    async with get_session_factory()() as lookup:
+        result = await lookup.scalars(text(lookup_sql))
         tenant_ids = list(result.all())
 
     total = 0
@@ -186,21 +335,51 @@ async def evaluate_offline_alerts(*, now: datetime | None = None) -> int:
             try:
                 locked = await session.scalar(
                     text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"),
-                    {"key": f"offline-alert-eval:{tenant_id}"},
+                    {"key": f"{lock_prefix}:{tenant_id}"},
                 )
                 if not locked:
                     await session.rollback()
                     continue
                 await apply_db_context(session, tenant_id=tenant_id)
-                created = await _evaluate_offline_for_tenant(
+                created = await evaluate(
                     session, tenant_id=tenant_id, scan_time=scan_time
                 )
                 await session.commit()
                 total += created
             except Exception:
                 await session.rollback()
-                logger.exception("Offline alert evaluation failed for tenant %s", tenant_id)
+                logger.exception(
+                    "%s evaluation failed for tenant %s", lock_prefix, tenant_id
+                )
     return total
+
+
+async def evaluate_offline_alerts(*, now: datetime | None = None) -> int:
+    """Scan devices with active offline rules in every active company.
+
+    Returns the number of alerts created.
+    """
+    scan_time = _utc(now) if now is not None else datetime.now(timezone.utc)
+    return await _evaluate_rule_tenants(
+        lookup_sql="SELECT tenant_id FROM app_list_offline_rule_tenants()",
+        lock_prefix="offline-alert-eval",
+        scan_time=scan_time,
+        evaluate=_evaluate_offline_for_tenant,
+    )
+
+
+async def evaluate_stoppage_alerts(*, now: datetime | None = None) -> int:
+    """Scan stopped vehicles with active stoppage rules in every active company.
+
+    Returns the number of alerts created.
+    """
+    scan_time = _utc(now) if now is not None else datetime.now(timezone.utc)
+    return await _evaluate_rule_tenants(
+        lookup_sql="SELECT tenant_id FROM app_list_stoppage_rule_tenants()",
+        lock_prefix="stoppage-alert-eval",
+        scan_time=scan_time,
+        evaluate=_evaluate_stoppage_for_tenant,
+    )
 
 
 async def _evaluate_offline_for_tenant(
@@ -259,7 +438,57 @@ async def _evaluate_offline_for_tenant(
                 last_comm=last_comm,
                 now=scan_time,
             )
-    if alerts:
-        session.add_all(alerts)
-        await session.flush()
+    await _store_alerts(session, alerts)
+    return len(alerts)
+
+
+async def _evaluate_stoppage_for_tenant(
+    session: AsyncSession, *, tenant_id: uuid.UUID, scan_time: datetime
+) -> int:
+    rules = await repo.list_active_rules_for_type(
+        session, tenant_id=tenant_id, alert_type="unusual_stoppage"
+    )
+    if not rules:
+        return 0
+    candidates = await repo.list_stoppage_candidates(session, tenant_id=tenant_id)
+    alerts: list[Alert] = []
+    for position, vehicle in candidates:
+        stopped_since = _utc(position.stopped_since)
+        for rule in rules:
+            if rule.vehicle_id is not None and rule.vehicle_id != vehicle.id:
+                continue
+            parsed = _threshold(rule, "stoppage_minutes")
+            if parsed is None:
+                continue
+            minutes, raw_minutes = parsed
+            occurred_at = stopped_since + timedelta(minutes=minutes)
+            if scan_time < occurred_at:
+                continue
+            if await _in_cooldown(
+                session,
+                tenant_id=tenant_id,
+                rule=rule,
+                vehicle_id=vehicle.id,
+                occurred_at=occurred_at,
+            ):
+                continue
+            alerts.append(
+                _new_alert(
+                    tenant_id=tenant_id,
+                    rule=rule,
+                    vehicle_id=vehicle.id,
+                    device_id=position.device_id,
+                    trip_id=None,
+                    position_id=None,
+                    occurred_at=occurred_at,
+                    message=(
+                        f"Vehicle has been stopped for at least {minutes:g} minutes."
+                    ),
+                    details={
+                        "stoppage_minutes": raw_minutes,
+                        "stopped_since": _iso(stopped_since),
+                    },
+                )
+            )
+    await _store_alerts(session, alerts)
     return len(alerts)

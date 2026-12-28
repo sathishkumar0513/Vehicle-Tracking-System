@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import and_, case, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,6 +45,7 @@ _CURRENT_UPDATE_COLUMNS = (
     "course",
     "ignition",
     "motion",
+    "external_power",
     "status",
     "last_received_at",
     "updated_at",
@@ -168,6 +169,22 @@ async def _ingest(
     )
     vehicle_id = assignment.vehicle_id if assignment is not None else None
 
+    # Previous stored state drives ignition and power transition alerts. The row
+    # lock serializes concurrent fixes for the same device, so two fixes cannot
+    # both compare against the same old state and create duplicate alerts.
+    previous = (
+        await session.execute(
+            select(CurrentPosition.ignition, CurrentPosition.external_power)
+            .where(
+                CurrentPosition.tenant_id == tenant_id,
+                CurrentPosition.device_id == device_id,
+            )
+            .with_for_update()
+        )
+    ).first()
+    previous_ignition = previous[0] if previous is not None else None
+    previous_external_power = previous[1] if previous is not None else None
+
     insert_position = (
         pg_insert(Position)
         .values(
@@ -214,6 +231,7 @@ async def _ingest(
         .values(last_communication_at=mapped.fix_time, updated_at=received_at)
     )
 
+    status = derive_movement_status(mapped)
     insert_current = pg_insert(CurrentPosition).values(
         tenant_id=tenant_id,
         device_id=device_id,
@@ -226,21 +244,44 @@ async def _ingest(
         course=mapped.course,
         ignition=mapped.ignition,
         motion=mapped.motion,
-        status=derive_movement_status(mapped),
+        external_power=mapped.external_power,
+        status=status,
+        stopped_since=mapped.fix_time if status == "stopped" else None,
         last_received_at=received_at,
         updated_at=received_at,
     )
     excluded = insert_current.excluded
+    current = CurrentPosition.__table__.c
+    set_values = {
+        column: getattr(excluded, column) for column in _CURRENT_UPDATE_COLUMNS
+    }
+    # Keep the start of the current stop run across consecutive stopped fixes.
+    set_values["stopped_since"] = case(
+        (
+            excluded.status == "stopped",
+            case(
+                (
+                    and_(
+                        current.status == "stopped",
+                        current.stopped_since.is_not(None),
+                    ),
+                    current.stopped_since,
+                ),
+                else_=excluded.fix_time,
+            ),
+        ),
+        else_=None,
+    )
     upsert_current = insert_current.on_conflict_do_update(
         index_elements=["tenant_id", "device_id"],
-        set_={column: getattr(excluded, column) for column in _CURRENT_UPDATE_COLUMNS},
-        where=CurrentPosition.__table__.c.fix_time < excluded.fix_time,
-    ).returning(CurrentPosition.__table__.c.device_id)
+        set_=set_values,
+        where=current.fix_time < excluded.fix_time,
+    ).returning(current.device_id)
     updated_device_id = await session.scalar(upsert_current)
     current_updated = updated_device_id is not None
 
-    # Only newer fixes of an assigned device feed trip detection and overspeed
-    # alerts, so trip points stay in time order and unassigned fixes are not
+    # Only newer fixes of an assigned device feed trip detection and alert
+    # evaluation, so trip points stay in time order and unassigned fixes are not
     # attributed.
     if current_updated and vehicle_id is not None:
         await trip_service.process_position(
@@ -256,21 +297,24 @@ async def _ingest(
             ignition=mapped.ignition,
             motion=mapped.motion,
         )
-        if mapped.speed_kmh is not None:
-            # A savepoint keeps the position and trip even if alert evaluation fails.
-            try:
-                async with session.begin_nested():
-                    await alert_evaluation.evaluate_overspeed(
-                        session,
-                        tenant_id=tenant_id,
-                        vehicle_id=vehicle_id,
-                        device_id=device_id,
-                        position_id=position_id,
-                        fix_time=mapped.fix_time,
-                        speed_kmh=mapped.speed_kmh,
-                    )
-            except Exception:
-                logger.exception("Overspeed alert evaluation failed for device %s", device_id)
+        # A savepoint keeps the position and trip even if alert evaluation fails.
+        try:
+            async with session.begin_nested():
+                await alert_evaluation.evaluate_position_alerts(
+                    session,
+                    tenant_id=tenant_id,
+                    vehicle_id=vehicle_id,
+                    device_id=device_id,
+                    position_id=position_id,
+                    fix_time=mapped.fix_time,
+                    speed_kmh=mapped.speed_kmh,
+                    previous_ignition=previous_ignition,
+                    ignition=mapped.ignition,
+                    previous_external_power=previous_external_power,
+                    external_power=mapped.external_power,
+                )
+        except Exception:
+            logger.exception("Alert evaluation failed for device %s", device_id)
 
     return IngestionResult(
         status="ingested",

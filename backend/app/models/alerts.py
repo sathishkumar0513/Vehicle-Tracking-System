@@ -91,6 +91,7 @@ class AlertRule(Base):
 class Alert(Base):
     __tablename__ = "alerts"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_alerts_tenant_scope_id"),
         ForeignKeyConstraint(
             ["tenant_id"],
             ["companies.id"],
@@ -168,4 +169,90 @@ class Alert(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_notifications_tenant_scope_id"),
+        UniqueConstraint(
+            "tenant_id", "alert_id", "channel", name="uq_notifications_alert_channel"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["companies.id"],
+            name="fk_notifications_tenant_id_companies",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "alert_id"],
+            ["alerts.tenant_id", "alerts.id"],
+            name="fk_notifications_alert_tenant",
+            ondelete="CASCADE",
+        ),
+        Index("ix_notifications_tenant_status", "tenant_id", "status", "created_at"),
+        Index("ix_notifications_tenant_alert", "tenant_id", "alert_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    alert_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'pending'")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class NotificationDeliveryLog(Base):
+    __tablename__ = "notification_delivery_logs"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "notification_id", "attempt", name="uq_delivery_logs_attempt"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["companies.id"],
+            name="fk_delivery_logs_tenant_id_companies",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "notification_id"],
+            ["notifications.tenant_id", "notifications.id"],
+            name="fk_delivery_logs_notification_tenant",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "ix_delivery_logs_tenant_notification",
+            "tenant_id",
+            "notification_id",
+            "attempted_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    notification_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider_message_id: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

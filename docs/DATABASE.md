@@ -9,8 +9,9 @@ from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 > device health, RLS), `0003_tracking` (partitioned positions, current positions,
 > device mapping functions, RLS), `0004_trips` (trips, trip points, trip events, RLS),
 > `0005_alerts` (alert rules, alerts, RLS), `0006_alert_evaluation` (offline tenant lookup
-> function, cooldown index) and `0007_ws_alert_index` (alert poll index for the tracking
-> WebSocket) are applied. PostGIS is not yet installed on the local
+> function, cooldown index), `0007_ws_alert_index` (alert poll index for the tracking
+> WebSocket) and `0008_alert_notifications` (notifications, delivery logs, stoppage and
+> power state columns, worker lookup functions, RLS) are applied. PostGIS is not yet installed on the local
 > PostgreSQL 18 instance; enable it before geofence work.
 
 ## 1. Roles and privileges
@@ -123,7 +124,7 @@ Notes:
 | Table | Purpose / key columns |
 |---|---|
 | `positions` | Historical GPS positions. **Partitioned monthly by `fix_time`** (range). Columns in section 5 |
-| `current_positions` | Latest valid position per device: `tenant_id`, device_id (PK with tenant), vehicle_id, fix_time, lat/lon, speed, course, ignition, motion, status (`moving`, `stopped`, `offline`, `unknown`), last_received_at, traccar_position_id |
+| `current_positions` | Latest valid position per device: `tenant_id`, device_id (PK with tenant), vehicle_id, fix_time, lat/lon, speed, course, ignition, motion, external_power, status (`moving`, `stopped`, `offline`, `unknown`), stopped_since (start of the current stop run, NULL when not stopped), last_received_at, traccar_position_id |
 | `trips` | `tenant_id`, vehicle_id, device_id, start_time, end_time, start_position_id, end_position_id, start_address, end_address, distance_km, duration_seconds, moving_seconds, stoppage_seconds, avg_speed_kmh, max_speed_kmh, status (`ongoing`, `completed`, `invalid`), detection_meta jsonb. `driver_id` is pending until the drivers table is added; addresses are stored but not filled yet |
 | `trip_points` | `tenant_id`, trip_id, position_id, sequence, fix_time, lat/lon, speed, ignition. Unique `(trip_id, sequence)` and `(tenant_id, position_id)` |
 | `trip_events` | `tenant_id`, trip_id, event_type (`start`, `end`, `stop`, `overspeed`, `gps_gap`, `ignition_on`, `ignition_off`), occurred_at, position_id, details jsonb. Phase 1 writes `start`, `end` and `gps_gap` |
@@ -135,9 +136,9 @@ Notes:
 |---|---|
 | `alert_rules` | `tenant_id`, name (unique per company among non-deleted rules, case-insensitive), description, alert_type (`overspeed`, `offline`, `ignition_on`, `ignition_off`, `geofence_entry`, `geofence_exit`, `power_disconnect`, `device_online`, `emergency`, `unusual_stoppage`), severity (`low`, `medium`, `high`, `critical`), vehicle_id (`NULL` = all vehicles), threshold jsonb, cooldown_seconds (0–604800), is_active, created_by, updated_by, `deleted_at`. Geofence scope is pending |
 | `alerts` | `tenant_id`, vehicle_id, device_id, trip_id, rule_id, alert_type, severity, status (`open`, `acknowledged`, `resolved`), occurred_at, position_id (no FK: `positions` is partitioned by `fix_time`), message, details jsonb, acknowledged_by, acknowledged_at, resolved_by, resolved_at. `driver_id` and `geofence_id` are pending |
-| `notifications` | In-app notifications: `tenant_id`, user_id, alert_id, title, body, read_at, created_at |
-| `notification_templates` | `tenant_id NULL` for system templates, code, channel, subject, body template, language |
-| `notification_delivery_logs` | `tenant_id`, alert_id, notification_id, channel (`in_app`, `email`, `sms`, `whatsapp`), provider, recipient_masked, status (`queued`, `sent`, `delivered`, `failed`, `unknown`), provider_message_id, attempt, sent_at, delivered_at, error_code |
+| `notifications` | One record per alert and channel: `tenant_id`, alert_id, channel (`in_app`, `email`, `sms`, `whatsapp`), status (`pending`, `sent`, `failed`), attempts, last_error, sent_at, created_at, updated_at. Unique `(tenant_id, alert_id, channel)` and `(tenant_id, id)`; composite tenant FK to `alerts`; strict tenant RLS |
+| `notification_templates` | Planned (not created yet): `tenant_id NULL` for system templates, code, channel, subject, body template, language |
+| `notification_delivery_logs` | One row per dispatch attempt: `tenant_id`, notification_id, channel, provider, attempt, status (`succeeded`, `failed`), provider_message_id, error, attempted_at, created_at. Unique `(tenant_id, notification_id, attempt)`; composite tenant FK to `notifications`; strict tenant RLS |
 
 AIS-140 emergency messages to the government backend are handled separately from customer
 notifications. They must never be suppressed or rerouted by customer alert rules.
@@ -271,12 +272,14 @@ erDiagram
   alerts -> geofencing -> reporting -> SaaS -> auditing -> RLS policies -> seed data
   (roles, permissions, categories, plans).
 - RLS policies are created in the same migration as each table, not later.
-- Migrations 0001, 0002, 0003, 0004, 0005, 0006 and 0007 are applied. RLS coverage lives in
+- Migrations 0001, 0002, 0003, 0004, 0005, 0006, 0007 and 0008 are applied. RLS coverage lives in
   `backend/tests/test_rls.py`; position and current-position isolation is covered in
   `backend/tests/test_ingestion.py`; trip isolation and detection are covered in
   `backend/tests/test_trips.py`; alert tables, rules and workflow are covered in
-  `backend/tests/test_alerts.py`; automatic overspeed and offline evaluation is covered
-  in `backend/tests/test_alert_evaluation.py`.
+  `backend/tests/test_alerts.py`; automatic overspeed, offline, stoppage, ignition and
+  power evaluation is covered in `backend/tests/test_alert_evaluation.py`; notification
+  records, delivery logs, worker and RLS are covered in
+  `backend/tests/test_alert_notifications.py`.
 - `0002_fleet` notes: `vehicles` and `gps_devices` have a global/per-tenant partial unique
   index on active rows only (archived rows free the registration number or IMEI).
   `device_assignments` uses a partial unique index to allow only one active assignment per

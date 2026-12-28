@@ -116,9 +116,11 @@ class CurrentPosition(Base):
     course: Mapped[float | None] = mapped_column(Double)
     ignition: Mapped[bool | None] = mapped_column(Boolean)
     motion: Mapped[bool | None] = mapped_column(Boolean)
+    external_power: Mapped[bool | None] = mapped_column(Boolean)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=text("'unknown'")
     )
+    stopped_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

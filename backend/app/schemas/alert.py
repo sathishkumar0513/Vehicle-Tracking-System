@@ -138,3 +138,28 @@ class AlertRead(BaseModel):
     resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class NotificationDeliveryLogRead(BaseModel):
+    id: uuid.UUID
+    channel: str
+    provider: str
+    attempt: int
+    status: str
+    provider_message_id: str | None
+    error: str | None
+    attempted_at: datetime
+    created_at: datetime
+
+
+class NotificationRead(BaseModel):
+    id: uuid.UUID
+    alert_id: uuid.UUID
+    channel: str
+    status: str
+    attempts: int
+    last_error: str | None
+    sent_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    delivery_logs: list[NotificationDeliveryLogRead]

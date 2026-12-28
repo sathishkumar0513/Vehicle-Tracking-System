@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import api_error
 from app.core.request_meta import RequestMeta
-from app.models.alerts import Alert, AlertRule
+from app.models.alerts import Alert, AlertRule, Notification, NotificationDeliveryLog
 from app.models.fleet import Vehicle
 from app.repositories import alerts as repo
 from app.repositories import audit as audit_repo
@@ -29,6 +29,8 @@ from app.schemas.alert import (
     AlertRuleCreate,
     AlertRuleRead,
     AlertRuleUpdate,
+    NotificationDeliveryLogRead,
+    NotificationRead,
 )
 from app.schemas.common import Page
 
@@ -171,6 +173,37 @@ def _alert_read(alert: Alert, vehicle: Vehicle | None) -> AlertRead:
         resolved_at=alert.resolved_at,
         created_at=alert.created_at,
         updated_at=alert.updated_at,
+    )
+
+
+def _delivery_log_read(log: NotificationDeliveryLog) -> NotificationDeliveryLogRead:
+    return NotificationDeliveryLogRead(
+        id=log.id,
+        channel=log.channel,
+        provider=log.provider,
+        attempt=log.attempt,
+        status=log.status,
+        provider_message_id=log.provider_message_id,
+        error=log.error,
+        attempted_at=log.attempted_at,
+        created_at=log.created_at,
+    )
+
+
+def _notification_read(
+    notification: Notification, logs: list[NotificationDeliveryLog]
+) -> NotificationRead:
+    return NotificationRead(
+        id=notification.id,
+        alert_id=notification.alert_id,
+        channel=notification.channel,
+        status=notification.status,
+        attempts=notification.attempts,
+        last_error=notification.last_error,
+        sent_at=notification.sent_at,
+        created_at=notification.created_at,
+        updated_at=notification.updated_at,
+        delivery_logs=[_delivery_log_read(log) for log in logs],
     )
 
 
@@ -446,6 +479,33 @@ async def get_alert(session: AsyncSession, *, tenant_id: uuid.UUID, alert_id: uu
     if row is None:
         raise api_error(404, "not_found", "Alert not found.")
     return _alert_read(*row)
+
+
+async def list_alert_notifications(
+    session: AsyncSession, *, tenant_id: uuid.UUID, alert_id: uuid.UUID
+) -> list[NotificationRead]:
+    if (
+        await repo.get_alert_with_vehicle(
+            session, tenant_id=tenant_id, alert_id=alert_id
+        )
+        is None
+    ):
+        raise api_error(404, "not_found", "Alert not found.")
+    notifications = await repo.list_notifications_for_alert(
+        session, tenant_id=tenant_id, alert_id=alert_id
+    )
+    logs = await repo.list_delivery_logs_for_notifications(
+        session,
+        tenant_id=tenant_id,
+        notification_ids=[item.id for item in notifications],
+    )
+    grouped: dict[uuid.UUID, list[NotificationDeliveryLog]] = {}
+    for log in logs:
+        grouped.setdefault(log.notification_id, []).append(log)
+    return [
+        _notification_read(notification, grouped.get(notification.id, []))
+        for notification in notifications
+    ]
 
 
 async def acknowledge_alert(

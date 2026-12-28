@@ -55,7 +55,7 @@ Phase 1 backend endpoints: `/api/v1/auth/login`, `/auth/refresh`, `/auth/logout`
 `/devices/{id}/health`, `/devices/{id}/sync`, `/tracking/current`, `/tracking/positions`,
 `/tracking/route`, `/tracking/trips`, `/trips`, `/trips/{id}`,
 `/alerts`, `/alerts/{id}`, `/alerts/{id}/acknowledge`, `/alerts/{id}/resolve`,
-`/alerts/rules` (list, create, get, patch, delete), and WebSocket `/ws/tracking`
+`/alerts/{id}/notifications`, `/alerts/rules` (list, create, get, patch, delete), and WebSocket `/ws/tracking`
 for live position updates.
 
 Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
@@ -69,13 +69,17 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
   `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
 - Alert rules and alerts are stored and served at `/api/v1/alerts` and
-  `/api/v1/alerts/rules`. Overspeed rules are evaluated on position ingestion, inside the
-  ingestion transaction. Offline rules are evaluated by a periodic worker:
+  `/api/v1/alerts/rules`. Overspeed, ignition and power-disconnect rules are evaluated on
+  position ingestion, inside the ingestion transaction. Offline and unusual-stoppage
+  rules are evaluated by a periodic worker:
   `.venv/Scripts/python -m app.workers.alert_worker` (every
   `ALERT_OFFLINE_SCAN_SECONDS`, default 60 s). Cooldown is per rule and vehicle. The
   offline worker marks `current_positions.status` as `offline` when a rule threshold is
-  reached, and a new fix clears it. Other alert types, notifications and delivery logs
-  are pending.
+  reached, and a new fix clears it. Every new alert creates notification records; the
+  notification worker `.venv/Scripts/python -m app.workers.notification_worker` writes
+  delivery logs (`in_app` is delivered; email, SMS and WhatsApp fail until a provider is
+  configured). Geofence, device-online and emergency alert types, and real notification
+  providers, are pending.
 
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 
@@ -121,7 +125,7 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed and offline alert evaluation done; live map UI, other alert types and notifications pending |
+| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs done; live map UI, geofence/device-online/emergency alert types and notification providers pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |
