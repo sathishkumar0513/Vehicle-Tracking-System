@@ -4,6 +4,11 @@ import type {
   AlertRuleRead,
   AuthResponse,
   CurrentPositionRead,
+  Device,
+  DeviceAssignmentRead,
+  DeviceCreatePayload,
+  DeviceHealthResponse,
+  DevicePayload,
   NotificationRead,
   Page,
   TripDetailRead,
@@ -242,6 +247,58 @@ export function updateVehicle(vehicleId: string, payload: VehiclePayload): Promi
 
 export function archiveVehicle(vehicleId: string): Promise<void> {
   return apiRequest<void>(`/vehicles/${vehicleId}`, { method: "DELETE" });
+}
+
+export interface DeviceListParams {
+  search?: string;
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchDevices({
+  search,
+  status,
+  page = 1,
+  pageSize = 25,
+}: DeviceListParams = {}): Promise<Page<Device>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (search) {
+    params.set("search", search);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  return apiRequest<Page<Device>>(`/devices?${params.toString()}`);
+}
+
+export function createDevice(payload: DeviceCreatePayload): Promise<Device> {
+  return apiRequest<Device>("/devices", { method: "POST", body: payload });
+}
+
+export function updateDevice(deviceId: string, payload: DevicePayload): Promise<Device> {
+  return apiRequest<Device>(`/devices/${deviceId}`, { method: "PATCH", body: payload });
+}
+
+export function assignDevice(deviceId: string, vehicleId: string): Promise<Device> {
+  return apiRequest<Device>(`/devices/${deviceId}/assign`, {
+    method: "POST",
+    body: { vehicle_id: vehicleId },
+  });
+}
+
+export function unassignDevice(deviceId: string): Promise<void> {
+  return apiRequest<void>(`/devices/${deviceId}/unassign`, { method: "POST" });
+}
+
+export function fetchDeviceAssignments(deviceId: string): Promise<DeviceAssignmentRead[]> {
+  return apiRequest<DeviceAssignmentRead[]>(`/devices/${deviceId}/assignments`);
+}
+
+export function fetchDeviceHealth(deviceId: string): Promise<DeviceHealthResponse> {
+  return apiRequest<DeviceHealthResponse>(`/devices/${deviceId}/health`);
 }
 
 export interface AlertListParams {

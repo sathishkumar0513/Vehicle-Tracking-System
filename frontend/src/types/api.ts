@@ -256,6 +256,75 @@ export interface TripDetailRead extends TripRead {
   events: TripEventRead[];
 }
 
+export interface AssignedVehicleSummary {
+  vehicle_id: string;
+  registration_number: string;
+  category_code: string;
+}
+
+export interface Device {
+  id: string;
+  imei: string;
+  protocol: string;
+  manufacturer: string | null;
+  model: string | null;
+  firmware_version: string | null;
+  sim_number: string | null;
+  sim_operator: string | null;
+  apn: string | null;
+  status: string;
+  last_communication_at: string | null;
+  traccar_registered: boolean;
+  assigned_vehicle: AssignedVehicleSummary | null;
+  assigned_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DevicePayload {
+  protocol: string;
+  manufacturer: string | null;
+  model: string | null;
+  firmware_version: string | null;
+  sim_number: string | null;
+  sim_operator: string | null;
+  apn: string | null;
+  status: string;
+}
+
+export interface DeviceCreatePayload extends DevicePayload {
+  imei: string;
+}
+
+export interface DeviceAssignmentRead {
+  id: string;
+  device_id: string;
+  vehicle_id: string;
+  vehicle_registration_number: string;
+  assigned_at: string;
+  unassigned_at: string | null;
+  assigned_by: string | null;
+  unassigned_by: string | null;
+  is_active: boolean;
+  note: string | null;
+}
+
+export interface DeviceHealthRead {
+  recorded_at: string;
+  online: boolean | null;
+  last_communication_at: string | null;
+  battery_voltage: string | number | null;
+  external_power: boolean | null;
+  gps_fix: boolean | null;
+  satellites: number | null;
+  signal_strength: number | null;
+}
+
+export interface DeviceHealthResponse {
+  latest: DeviceHealthRead | null;
+  recent: DeviceHealthRead[];
+}
+
 export interface AlertFeedItem {
   id: string;
   vehicleId: string | null;

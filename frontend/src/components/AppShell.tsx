@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Bell, LogOut, MapPin, Route as RouteIcon, ShieldCheck, Truck } from "lucide-react";
+import { Bell, Cpu, LogOut, MapPin, Route as RouteIcon, ShieldCheck, Truck } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { useAuthStore } from "@/stores/auth";
@@ -29,6 +29,7 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
     "My company";
   const canTrack = permissions.includes("tracking.read");
   const canReadVehicles = permissions.includes("vehicles.read");
+  const canReadDevices = permissions.includes("devices.read");
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
 
@@ -56,6 +57,12 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
               <NavLink to="/vehicles" className={navLinkClass}>
                 <Truck size={14} />
                 Vehicles
+              </NavLink>
+            ) : null}
+            {canReadDevices ? (
+              <NavLink to="/devices" className={navLinkClass}>
+                <Cpu size={14} />
+                Devices
               </NavLink>
             ) : null}
             {canReadTrips ? (

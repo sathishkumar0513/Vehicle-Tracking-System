@@ -5,6 +5,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AlertRulesPage } from "@/features/alerts/AlertRulesPage";
 import { AlertsPage } from "@/features/alerts/AlertsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
+import { DevicesPage } from "@/features/devices/DevicesPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { TripsPage } from "@/features/trips/TripsPage";
 import { VehiclesPage } from "@/features/vehicles/VehiclesPage";
@@ -27,8 +28,8 @@ function NoModuleAccess() {
         <ShieldAlert className="mx-auto text-amber-500" size={28} />
         <h1 className="mt-3 text-lg font-semibold text-brand-900">SAJO VTS is not available</h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          This account needs a company membership with the tracking, vehicles, trips or
-          alerts permission to open SAJO VTS.
+          This account needs a company membership with the tracking, vehicles, devices,
+          trips or alerts permission to open SAJO VTS.
         </p>
         {user ? (
           <p className="mt-1 text-xs text-slate-500">Signed in as {user.email}</p>
@@ -50,9 +51,10 @@ function AuthenticatedApp() {
   const permissions = useAuthStore((state) => state.permissions);
   const canTrack = permissions.includes("tracking.read");
   const canReadVehicles = permissions.includes("vehicles.read");
+  const canReadDevices = permissions.includes("devices.read");
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
-  if (!canTrack && !canReadVehicles && !canReadTrips && !canReadAlerts) {
+  if (!canTrack && !canReadVehicles && !canReadDevices && !canReadTrips && !canReadAlerts) {
     return <NoModuleAccess />;
   }
   const home = canTrack
@@ -61,7 +63,9 @@ function AuthenticatedApp() {
       ? "/alerts"
       : canReadTrips
         ? "/trips"
-        : "/vehicles";
+        : canReadVehicles
+          ? "/vehicles"
+          : "/devices";
   return (
     <BrowserRouter>
       <Routes>
@@ -76,6 +80,10 @@ function AuthenticatedApp() {
         <Route
           path="/vehicles"
           element={canReadVehicles ? <VehiclesPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/devices"
+          element={canReadDevices ? <DevicesPage /> : <Navigate to={home} replace />}
         />
         <Route
           path="/alerts"
