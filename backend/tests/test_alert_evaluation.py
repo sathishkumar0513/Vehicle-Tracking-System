@@ -71,7 +71,17 @@ def _payload(
     ignition: bool = True,
     motion: bool = True,
     power: bool = True,
+    alarm: str | None = None,
+    emergency: bool | None = None,
+    sos: bool | None = None,
 ) -> dict:
+    attributes: dict[str, object] = {"ignition": ignition, "motion": motion, "power": power}
+    if alarm is not None:
+        attributes["alarm"] = alarm
+    if emergency is not None:
+        attributes["emergency"] = emergency
+    if sos is not None:
+        attributes["sos"] = sos
     return {
         "id": position_id,
         "deviceId": traccar_device_id,
@@ -79,7 +89,7 @@ def _payload(
         "latitude": 12.9716,
         "longitude": 77.5946,
         "speed": speed_knots,
-        "attributes": {"ignition": ignition, "motion": motion, "power": power},
+        "attributes": attributes,
     }
 
 
@@ -92,6 +102,9 @@ async def _ingest(
     ignition: bool = True,
     motion: bool = True,
     power: bool = True,
+    alarm: str | None = None,
+    emergency: bool | None = None,
+    sos: bool | None = None,
 ):
     result = await ingest_traccar_position(
         _payload(
@@ -102,6 +115,9 @@ async def _ingest(
             ignition=ignition,
             motion=motion,
             power=power,
+            alarm=alarm,
+            emergency=emergency,
+            sos=sos,
         ),
         now=fix_time + timedelta(seconds=1),
     )
@@ -1267,3 +1283,88 @@ async def test_ignition_and_power_transition_alerts_from_ingested_positions(
     assert power_alert["message"] == "External power disconnected."
     assert power_alert["details"] == {"external_power": False}
     assert power_alert["severity"] == "critical"
+
+
+async def test_emergency_alerts_from_sos_ingested_positions(client, platform_admin):
+    company, session = await _company(
+        client, platform_admin, email="emergency-a@co.in", name="Emergency A"
+    )
+    token = session["access_token"]
+    headers = bearer(token)
+
+    vehicle, device = await _vehicle_device(
+        client, token, registration="KA01EM5001", imei="791111111111111", traccar_device_id=1601
+    )
+    await _assign(client, token, device["id"], vehicle["id"])
+
+    emergency_rule = await _create_rule(
+        client,
+        headers,
+        name="A emergency",
+        alert_type="emergency",
+        severity="critical",
+        cooldown_seconds=0,
+    )
+    inactive_rule = await _create_rule(
+        client,
+        headers,
+        name="Inactive emergency",
+        alert_type="emergency",
+        cooldown_seconds=0,
+        is_active=False,
+    )
+
+    t0 = NOW
+
+    # A normal fix creates no emergency alert.
+    await _ingest(
+        position_id=16001,
+        traccar_device_id=1601,
+        fix_time=t0,
+        speed_knots=10.0,
+    )
+    assert _alert_counts() == {}
+
+    # An SOS alarm creates one emergency alert.
+    await _ingest(
+        position_id=16002,
+        traccar_device_id=1601,
+        fix_time=t0 + timedelta(seconds=10),
+        speed_knots=10.0,
+        alarm="sos",
+    )
+    assert _alert_counts().get(
+        (company["id"], emergency_rule["id"], vehicle["id"]), 0
+    ) == 1
+
+    # The emergency flag and sos flag also trigger emergency alerts.
+    await _ingest(
+        position_id=16003,
+        traccar_device_id=1601,
+        fix_time=t0 + timedelta(seconds=20),
+        speed_knots=10.0,
+        emergency=True,
+    )
+    await _ingest(
+        position_id=16004,
+        traccar_device_id=1601,
+        fix_time=t0 + timedelta(seconds=30),
+        speed_knots=10.0,
+        sos=True,
+    )
+    assert _alert_counts().get(
+        (company["id"], emergency_rule["id"], vehicle["id"]), 0
+    ) == 3
+
+    alerts = await client.get(
+        "/api/v1/alerts",
+        params={"type": "emergency", "vehicle_id": vehicle["id"]},
+        headers=headers,
+    )
+    assert alerts.status_code == 200, alerts.text
+    assert alerts.json()["total"] == 3
+    first = next(
+        row for row in alerts.json()["items"] if row["details"] == {"emergency": True}
+    )
+    assert first["message"] == "Emergency alert reported by the device."
+    assert first["severity"] == "critical"

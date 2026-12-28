@@ -280,6 +280,14 @@ async def _ingest(
     updated_device_id = await session.scalar(upsert_current)
     current_updated = updated_device_id is not None
 
+    # A position counts as an emergency when Traccar reports an SOS alarm or an
+    # explicit emergency flag in its attributes.
+    is_emergency = (
+        mapped.attributes.get("alarm") == "sos"
+        or mapped.attributes.get("emergency") is True
+        or mapped.attributes.get("sos") is True
+    )
+
     # Only newer fixes of an assigned device feed trip detection and alert
     # evaluation, so trip points stay in time order and unassigned fixes are not
     # attributed.
@@ -312,6 +320,7 @@ async def _ingest(
                     ignition=mapped.ignition,
                     previous_external_power=previous_external_power,
                     external_power=mapped.external_power,
+                    emergency=is_emergency,
                 )
         except Exception:
             logger.exception("Alert evaluation failed for device %s", device_id)

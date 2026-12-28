@@ -275,6 +275,58 @@ async def evaluate_state_changes(
     return len(alerts)
 
 
+async def evaluate_emergency(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    device_id: uuid.UUID,
+    position_id: uuid.UUID,
+    fix_time: datetime,
+    is_emergency: bool,
+) -> int:
+    """Create emergency alerts for one newer fix. Runs under tenant RLS."""
+    if not is_emergency:
+        return 0
+    occurred_at = _utc(fix_time)
+    rules = await repo.list_active_rules_for_type(
+        session, tenant_id=tenant_id, alert_type="emergency", vehicle_id=vehicle_id
+    )
+    alerts: list[Alert] = []
+    trip_id: uuid.UUID | None = None
+    trip_loaded = False
+    for rule in rules:
+        if await _in_cooldown(
+            session,
+            tenant_id=tenant_id,
+            rule=rule,
+            vehicle_id=vehicle_id,
+            occurred_at=occurred_at,
+        ):
+            continue
+        if not trip_loaded:
+            trip = await trips_repo.get_ongoing_trip(
+                session, tenant_id=tenant_id, vehicle_id=vehicle_id
+            )
+            trip_id = trip.id if trip is not None else None
+            trip_loaded = True
+        alerts.append(
+            _new_alert(
+                tenant_id=tenant_id,
+                rule=rule,
+                vehicle_id=vehicle_id,
+                device_id=device_id,
+                trip_id=trip_id,
+                position_id=position_id,
+                occurred_at=occurred_at,
+                message="Emergency alert reported by the device.",
+                details={"emergency": True},
+            )
+        )
+    await _store_alerts(session, alerts)
+    return len(alerts)
+
+
 async def evaluate_position_alerts(
     session: AsyncSession,
     *,
@@ -288,8 +340,9 @@ async def evaluate_position_alerts(
     ignition: bool | None,
     previous_external_power: bool | None,
     external_power: bool | None,
+    emergency: bool = False,
 ) -> int:
-    """Evaluate overspeed and state-transition rules for one newer fix."""
+    """Evaluate overspeed, state-transition and emergency rules for one newer fix."""
     created = 0
     if speed_kmh is not None:
         created += await evaluate_overspeed(
@@ -312,6 +365,15 @@ async def evaluate_position_alerts(
         ignition=ignition,
         previous_external_power=previous_external_power,
         external_power=external_power,
+    )
+    created += await evaluate_emergency(
+        session,
+        tenant_id=tenant_id,
+        vehicle_id=vehicle_id,
+        device_id=device_id,
+        position_id=position_id,
+        fix_time=fix_time,
+        is_emergency=emergency,
     )
     return created
 

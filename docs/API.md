@@ -342,8 +342,11 @@ Alert behaviour implemented now:
   - `GET /alerts/{id}/notifications` (permission `alerts.read`) returns the alert's
     notification records, oldest first, each with `delivery_logs`. Unknown and
     other-company alert IDs return 404.
-  - Pending: evaluation for `geofence_entry`, `geofence_exit`, `device_online` and
-    `emergency`; device online status updates; notification templates, real email, SMS
+  - Automatic evaluation now also covers `emergency` when a position reports an SOS alarm
+    (`alarm: "sos"`) or an explicit `emergency`/`sos` flag; the alert is created on position
+    ingestion with the fix as `position_id` and the ongoing trip when one exists.
+  - Pending: evaluation for `geofence_entry`, `geofence_exit` and `device_online`; geofence
+    scope on rules; device online status updates; notification templates, real email, SMS
     and WhatsApp providers, in-app read state and `vehicle_status` WebSocket messages.
 - Permissions: `alerts.read` (every company role) allows listing and reading alerts and
   rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete
