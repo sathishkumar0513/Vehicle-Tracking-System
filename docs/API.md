@@ -347,8 +347,12 @@ Alert behaviour implemented now:
   - Automatic evaluation now also covers `emergency` when a position reports an SOS alarm
     (`alarm: "sos"`) or an explicit `emergency`/`sos` flag; the alert is created on position
     ingestion with the fix as `position_id` and the ongoing trip when one exists.
-  - Pending: evaluation for `geofence_entry`, `geofence_exit` and `device_online`; geofence
-    scope on rules; device online status updates; notification templates, real email, SMS
+  - Automatic evaluation now also covers `device_online` when a device that was offline
+    (its stored status was `offline`) reports a new fix, or the position explicitly reports
+    an online/restored state; the alert is created on position ingestion with the fix as
+    `position_id` and the ongoing trip when one exists.
+  - Pending: evaluation for `geofence_entry` and `geofence_exit`; geofence scope on rules;
+    device online status updates; notification templates, real email, SMS
     and WhatsApp providers, in-app read state and `vehicle_status` WebSocket messages.
 - Permissions: `alerts.read` (every company role) allows listing and reading alerts and
   rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete

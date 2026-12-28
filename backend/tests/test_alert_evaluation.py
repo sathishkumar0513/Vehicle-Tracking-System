@@ -74,6 +74,9 @@ def _payload(
     alarm: str | None = None,
     emergency: bool | None = None,
     sos: bool | None = None,
+    device_online: bool | None = None,
+    deviceOnline: bool | None = None,
+    online: bool | None = None,
 ) -> dict:
     attributes: dict[str, object] = {"ignition": ignition, "motion": motion, "power": power}
     if alarm is not None:
@@ -82,6 +85,12 @@ def _payload(
         attributes["emergency"] = emergency
     if sos is not None:
         attributes["sos"] = sos
+    if device_online is not None:
+        attributes["device_online"] = device_online
+    if deviceOnline is not None:
+        attributes["deviceOnline"] = deviceOnline
+    if online is not None:
+        attributes["online"] = online
     return {
         "id": position_id,
         "deviceId": traccar_device_id,
@@ -105,6 +114,9 @@ async def _ingest(
     alarm: str | None = None,
     emergency: bool | None = None,
     sos: bool | None = None,
+    device_online: bool | None = None,
+    deviceOnline: bool | None = None,
+    online: bool | None = None,
 ):
     result = await ingest_traccar_position(
         _payload(
@@ -118,6 +130,9 @@ async def _ingest(
             alarm=alarm,
             emergency=emergency,
             sos=sos,
+            device_online=device_online,
+            deviceOnline=deviceOnline,
+            online=online,
         ),
         now=fix_time + timedelta(seconds=1),
     )
@@ -1368,3 +1383,112 @@ async def test_emergency_alerts_from_sos_ingested_positions(client, platform_adm
     )
     assert first["message"] == "Emergency alert reported by the device."
     assert first["severity"] == "critical"
+
+
+async def test_device_online_alerts_from_ingested_positions(client, platform_admin):
+    company, session = await _company(
+        client, platform_admin, email="device-online-a@co.in", name="Device Online A"
+    )
+    token = session["access_token"]
+    headers = bearer(token)
+
+    vehicle, device = await _vehicle_device(
+        client, token, registration="KA01DO5001", imei="792111111111111", traccar_device_id=1701
+    )
+    await _assign(client, token, device["id"], vehicle["id"])
+
+    device_online_rule = await _create_rule(
+        client,
+        headers,
+        name="A device online",
+        alert_type="device_online",
+        severity="high",
+        cooldown_seconds=0,
+    )
+    inactive_rule = await _create_rule(
+        client,
+        headers,
+        name="Inactive device online",
+        alert_type="device_online",
+        cooldown_seconds=0,
+        is_active=False,
+    )
+
+    t0 = NOW
+
+    # A normal fix creates no device-online alert.
+    await _ingest(
+        position_id=17001,
+        traccar_device_id=1701,
+        fix_time=t0,
+        speed_knots=10.0,
+    )
+    assert _alert_counts() == {}
+
+    # An alarm reporting the device is back online creates one alert.
+    await _ingest(
+        position_id=17002,
+        traccar_device_id=1701,
+        fix_time=t0 + timedelta(seconds=10),
+        speed_knots=10.0,
+        alarm="deviceOnline",
+    )
+    assert _alert_counts().get(
+        (company["id"], device_online_rule["id"], vehicle["id"]), 0
+    ) == 1
+
+    # The device_online flag also triggers an alert.
+    await _ingest(
+        position_id=17003,
+        traccar_device_id=1701,
+        fix_time=t0 + timedelta(seconds=20),
+        speed_knots=10.0,
+        device_online=True,
+    )
+    # The deviceOnline flag also triggers an alert.
+    await _ingest(
+        position_id=17004,
+        traccar_device_id=1701,
+        fix_time=t0 + timedelta(seconds=30),
+        speed_knots=10.0,
+        deviceOnline=True,
+    )
+    # The online flag also triggers an alert.
+    await _ingest(
+        position_id=17005,
+        traccar_device_id=1701,
+        fix_time=t0 + timedelta(seconds=40),
+        speed_knots=10.0,
+        online=True,
+    )
+    # The device_online and online alarm aliases also trigger alerts.
+    await _ingest(
+        position_id=17006,
+        traccar_device_id=1701,
+        fix_time=t0 + timedelta(seconds=50),
+        speed_knots=10.0,
+        alarm="device_online",
+    )
+    await _ingest(
+        position_id=17007,
+        traccar_device_id=1701,
+        fix_time=t0 + timedelta(seconds=60),
+        speed_knots=10.0,
+        alarm="online",
+    )
+    assert _alert_counts().get(
+        (company["id"], device_online_rule["id"], vehicle["id"]), 0
+    ) == 6
+
+    alerts = await client.get(
+        "/api/v1/alerts",
+        params={"type": "device_online", "vehicle_id": vehicle["id"]},
+        headers=headers,
+    )
+    assert alerts.status_code == 200, alerts.text
+    assert alerts.json()["total"] == 6
+    first = next(
+        row for row in alerts.json()["items"] if row["details"] == {"device_online": True}
+    )
+    assert first["message"] == "Device is back online."
+    assert first["severity"] == "high"

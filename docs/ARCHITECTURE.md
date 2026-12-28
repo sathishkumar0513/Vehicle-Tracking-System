@@ -116,7 +116,7 @@ Details are in [GPS-INTEGRATION.md](GPS-INTEGRATION.md).
 `unusual_stoppage` and `emergency` (on position ingestion when an SOS alarm is reported) rules
 with per-rule/vehicle cooldown. The offline scan also marks stale `current_positions.status` as
 `offline`. New alerts are pushed to subscribed vehicles on `/ws/tracking` and create pending
-notification records. Other types (geofence, device online) are pending |
+notification records. Other types (geofence) are pending |
 | Notification dispatch | Pending notification records, periodic worker `app.workers.notification_worker` (default 15 s) | Writes one delivery log per attempt. `in_app` is marked sent; email, SMS and WhatsApp fail honestly until a provider is configured. No false "delivered" state |
 | Report generation/export | On request/schedule | PDF and Excel stored in S3 (prod) or local exports (dev) |
 | Retention/partition manager | Daily | Creates future position partitions, drops expired ones by policy |

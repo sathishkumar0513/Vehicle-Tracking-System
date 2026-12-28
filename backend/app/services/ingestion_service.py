@@ -174,7 +174,11 @@ async def _ingest(
     # both compare against the same old state and create duplicate alerts.
     previous = (
         await session.execute(
-            select(CurrentPosition.ignition, CurrentPosition.external_power)
+            select(
+                CurrentPosition.ignition,
+                CurrentPosition.external_power,
+                CurrentPosition.status,
+            )
             .where(
                 CurrentPosition.tenant_id == tenant_id,
                 CurrentPosition.device_id == device_id,
@@ -184,6 +188,7 @@ async def _ingest(
     ).first()
     previous_ignition = previous[0] if previous is not None else None
     previous_external_power = previous[1] if previous is not None else None
+    previous_status = previous[2] if previous is not None else None
 
     insert_position = (
         pg_insert(Position)
@@ -288,6 +293,17 @@ async def _ingest(
         or mapped.attributes.get("sos") is True
     )
 
+    # A device is considered back online when its previous stored status was
+    # offline (an offline episode) or the position explicitly reports an online
+    # connection-restored state.
+    is_device_online = (
+        previous_status == "offline"
+        or mapped.attributes.get("alarm") in {"deviceOnline", "device_online", "online"}
+        or mapped.attributes.get("device_online") is True
+        or mapped.attributes.get("deviceOnline") is True
+        or mapped.attributes.get("online") is True
+    )
+
     # Only newer fixes of an assigned device feed trip detection and alert
     # evaluation, so trip points stay in time order and unassigned fixes are not
     # attributed.
@@ -321,6 +337,7 @@ async def _ingest(
                     previous_external_power=previous_external_power,
                     external_power=mapped.external_power,
                     emergency=is_emergency,
+                    device_online=is_device_online,
                 )
         except Exception:
             logger.exception("Alert evaluation failed for device %s", device_id)
