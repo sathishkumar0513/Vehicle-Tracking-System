@@ -265,7 +265,8 @@ async def offline_vehicles_report(
     tenant_id: uuid.UUID,
     minutes: int,
 ) -> list[OfflineVehicleRow]:
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=minutes)
     stmt = (
         select(Vehicle, GpsDevice)
         .join(
@@ -292,7 +293,7 @@ async def offline_vehicles_report(
             continue
         minutes_offline = None
         if last_comm is not None:
-            minutes_offline = int((datetime.now(timezone.utc) - last_comm).total_seconds() // 60)
+            minutes_offline = int((now - last_comm).total_seconds() // 60)
         result.append(
             OfflineVehicleRow(
                 vehicle_id=vehicle.id,

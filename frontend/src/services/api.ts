@@ -351,8 +351,9 @@ export function fetchDeviceHealthReport(deviceId?: string): Promise<DeviceHealth
   return apiRequest<DeviceHealthRow[]>(`/reports/device-health${query}`);
 }
 
-export function fetchFleetUtilizationReport(startDate: string, endDate: string): Promise<FleetUtilizationRow> {
-  return apiRequest<FleetUtilizationRow>(`/reports/fleet-utilization?start_date=${startDate}&end_date=${endDate}`);
+export function fetchFleetUtilizationReport(params: { startDate: string; endDate: string }): Promise<FleetUtilizationRow> {
+  const query = new URLSearchParams({ start_date: params.startDate, end_date: params.endDate });
+  return apiRequest<FleetUtilizationRow>(`/reports/fleet-utilization?${query.toString()}`);
 }
 
 export interface DeviceListParams {

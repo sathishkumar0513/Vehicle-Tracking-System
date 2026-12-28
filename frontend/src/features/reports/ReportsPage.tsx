@@ -53,7 +53,7 @@ export function ReportsPage() {
     setError(null);
     try {
       const [u, d, i, da, o, off, h] = await Promise.all([
-        fetchFleetUtilizationReport(startDate, endDate),
+        fetchFleetUtilizationReport({ startDate, endDate }),
         fetchDistanceReport({ startDate, endDate }),
         fetchIdleReport({ startDate, endDate }),
         fetchDailyReport({ startDate, endDate }),
