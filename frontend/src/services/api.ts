@@ -3,6 +3,7 @@ import type {
   AlertRulePayload,
   AlertRuleRead,
   AuthResponse,
+  CompanyUserRead,
   CurrentPositionRead,
   Device,
   DeviceAssignmentRead,
@@ -11,8 +12,11 @@ import type {
   DevicePayload,
   NotificationRead,
   Page,
+  RoleRead,
   TripDetailRead,
   TripRead,
+  UserInvitePayload,
+  UserUpdatePayload,
   Vehicle,
   VehicleCategoryRead,
   VehiclePayload,
@@ -299,6 +303,29 @@ export function fetchDeviceAssignments(deviceId: string): Promise<DeviceAssignme
 
 export function fetchDeviceHealth(deviceId: string): Promise<DeviceHealthResponse> {
   return apiRequest<DeviceHealthResponse>(`/devices/${deviceId}/health`);
+}
+
+export function fetchUsers(): Promise<CompanyUserRead[]> {
+  return apiRequest<CompanyUserRead[]>("/users");
+}
+
+export function fetchRoles(): Promise<RoleRead[]> {
+  return apiRequest<RoleRead[]>("/roles");
+}
+
+export function inviteUser(payload: UserInvitePayload): Promise<CompanyUserRead> {
+  return apiRequest<CompanyUserRead>("/users/invite", { method: "POST", body: payload });
+}
+
+export function updateUser(
+  userId: string,
+  payload: UserUpdatePayload,
+): Promise<CompanyUserRead> {
+  return apiRequest<CompanyUserRead>(`/users/${userId}`, { method: "PATCH", body: payload });
+}
+
+export function removeUser(userId: string): Promise<void> {
+  return apiRequest<void>(`/users/${userId}`, { method: "DELETE" });
 }
 
 export interface AlertListParams {

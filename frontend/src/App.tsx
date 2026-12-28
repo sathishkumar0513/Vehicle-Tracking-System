@@ -8,6 +8,7 @@ import { LoginPage } from "@/features/auth/LoginPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { TripsPage } from "@/features/trips/TripsPage";
+import { UsersPage } from "@/features/users/UsersPage";
 import { VehiclesPage } from "@/features/vehicles/VehiclesPage";
 import { useAuthStore } from "@/stores/auth";
 
@@ -29,7 +30,7 @@ function NoModuleAccess() {
         <h1 className="mt-3 text-lg font-semibold text-brand-900">SAJO VTS is not available</h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">
           This account needs a company membership with the tracking, vehicles, devices,
-          trips or alerts permission to open SAJO VTS.
+          users, trips or alerts permission to open SAJO VTS.
         </p>
         {user ? (
           <p className="mt-1 text-xs text-slate-500">Signed in as {user.email}</p>
@@ -49,23 +50,25 @@ function NoModuleAccess() {
 
 function AuthenticatedApp() {
   const permissions = useAuthStore((state) => state.permissions);
-  const canTrack = permissions.includes("tracking.read");
-  const canReadVehicles = permissions.includes("vehicles.read");
-  const canReadDevices = permissions.includes("devices.read");
-  const canReadTrips = permissions.includes("trips.read");
-  const canReadAlerts = permissions.includes("alerts.read");
-  if (!canTrack && !canReadVehicles && !canReadDevices && !canReadTrips && !canReadAlerts) {
+  const can = (permission: string) => permissions.includes(permission);
+  const canTrack = can("tracking.read");
+  const canReadVehicles = can("vehicles.read");
+  const canReadDevices = can("devices.read");
+  const canReadUsers = can("users.read");
+  const canReadTrips = can("trips.read");
+  const canReadAlerts = can("alerts.read");
+  const home =
+    [
+      { allowed: canTrack, path: "/live" },
+      { allowed: canReadAlerts, path: "/alerts" },
+      { allowed: canReadTrips, path: "/trips" },
+      { allowed: canReadVehicles, path: "/vehicles" },
+      { allowed: canReadDevices, path: "/devices" },
+      { allowed: canReadUsers, path: "/users" },
+    ].find((module) => module.allowed)?.path ?? "";
+  if (!home) {
     return <NoModuleAccess />;
   }
-  const home = canTrack
-    ? "/live"
-    : canReadAlerts
-      ? "/alerts"
-      : canReadTrips
-        ? "/trips"
-        : canReadVehicles
-          ? "/vehicles"
-          : "/devices";
   return (
     <BrowserRouter>
       <Routes>
@@ -84,6 +87,10 @@ function AuthenticatedApp() {
         <Route
           path="/devices"
           element={canReadDevices ? <DevicesPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/users"
+          element={canReadUsers ? <UsersPage /> : <Navigate to={home} replace />}
         />
         <Route
           path="/alerts"

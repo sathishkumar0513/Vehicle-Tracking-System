@@ -325,6 +325,41 @@ export interface DeviceHealthResponse {
   recent: DeviceHealthRead[];
 }
 
+export interface CompanyUserRead {
+  user_id: string;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  is_active: boolean;
+  membership_id: string;
+  role: string;
+  status: string;
+  joined_at: string | null;
+  last_login_at: string | null;
+}
+
+export interface UserInvitePayload {
+  email: string;
+  role: string;
+  full_name: string | null;
+  password: string | null;
+  phone: string | null;
+}
+
+export interface UserUpdatePayload {
+  role: string;
+  status: string;
+  full_name: string;
+  phone: string;
+}
+
+export interface RoleRead {
+  code: string;
+  name: string;
+  description: string | null;
+  permissions: string[];
+}
+
 export interface AlertFeedItem {
   id: string;
   vehicleId: string | null;

@@ -1,5 +1,14 @@
 import type { ReactNode } from "react";
-import { Bell, Cpu, LogOut, MapPin, Route as RouteIcon, ShieldCheck, Truck } from "lucide-react";
+import {
+  Bell,
+  Cpu,
+  LogOut,
+  MapPin,
+  Route as RouteIcon,
+  ShieldCheck,
+  Truck,
+  Users,
+} from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { useAuthStore } from "@/stores/auth";
@@ -32,6 +41,7 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
   const canReadDevices = permissions.includes("devices.read");
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
+  const canReadUsers = permissions.includes("users.read");
 
   return (
     <div className="flex h-full flex-col bg-slate-100 text-slate-900">
@@ -82,6 +92,12 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
                   Alert rules
                 </NavLink>
               </>
+            ) : null}
+            {canReadUsers ? (
+              <NavLink to="/users" className={navLinkClass}>
+                <Users size={14} />
+                Users
+              </NavLink>
             ) : null}
           </nav>
         </div>
