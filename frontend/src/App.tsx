@@ -7,6 +7,7 @@ import { AlertsPage } from "@/features/alerts/AlertsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
 import { DriversPage } from "@/features/drivers/DriversPage";
+import { ReportsPage } from "@/features/reports/ReportsPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { TripsPage } from "@/features/trips/TripsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -57,6 +58,7 @@ function AuthenticatedApp() {
   const canReadVehicles = can("vehicles.read");
   const canReadDevices = can("devices.read");
   const canReadDrivers = can("drivers.read");
+  const canReadReports = can("reports.read");
   const canReadUsers = can("users.read");
   const canReadCompany = can("company.read");
   const canReadTrips = can("trips.read");
@@ -69,6 +71,7 @@ function AuthenticatedApp() {
       { allowed: canReadVehicles, path: "/vehicles" },
       { allowed: canReadDevices, path: "/devices" },
       { allowed: canReadDrivers, path: "/drivers" },
+      { allowed: canReadReports, path: "/reports" },
       { allowed: canReadUsers, path: "/users" },
       { allowed: canReadCompany, path: "/settings" },
     ].find((module) => module.allowed)?.path ?? "";
@@ -97,6 +100,10 @@ function AuthenticatedApp() {
         <Route
           path="/drivers"
           element={canReadDrivers ? <DriversPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/reports"
+          element={canReadReports ? <ReportsPage /> : <Navigate to={home} replace />}
         />
         <Route
           path="/users"

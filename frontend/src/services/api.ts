@@ -18,10 +18,18 @@ import type {
   DeviceHealthResponse,
   DevicePayload,
   NotificationRead,
+  DailyMovementRow,
+  DeviceHealthRow,
+  DistanceRow,
+  FleetUtilizationRow,
+  IdleRow,
+  OfflineVehicleRow,
+  OverspeedRow,
   Page,
   RoleRead,
   TripDetailRead,
   TripRead,
+  TripReportRow,
   UserInvitePayload,
   UserUpdatePayload,
   Vehicle,
@@ -295,6 +303,56 @@ export function updateDriver(driverId: string, payload: DriverUpdatePayload): Pr
 
 export function archiveDriver(driverId: string): Promise<void> {
   return apiRequest<void>(`/drivers/${driverId}`, { method: "DELETE" });
+}
+
+export interface ReportRangeParams {
+  startDate: string;
+  endDate: string;
+  vehicleId?: string;
+}
+
+export function fetchDailyReport(params: ReportRangeParams): Promise<DailyMovementRow[]> {
+  const query = new URLSearchParams({ start_date: params.startDate, end_date: params.endDate });
+  if (params.vehicleId) query.set("vehicle_id", params.vehicleId);
+  return apiRequest<DailyMovementRow[]>(`/reports/daily?${query.toString()}`);
+}
+
+export function fetchTripsReport(params: ReportRangeParams & { status?: string }): Promise<TripReportRow[]> {
+  const query = new URLSearchParams({ start_date: params.startDate, end_date: params.endDate });
+  if (params.vehicleId) query.set("vehicle_id", params.vehicleId);
+  if (params.status) query.set("status", params.status);
+  return apiRequest<TripReportRow[]>(`/reports/trips?${query.toString()}`);
+}
+
+export function fetchDistanceReport(params: ReportRangeParams): Promise<DistanceRow[]> {
+  const query = new URLSearchParams({ start_date: params.startDate, end_date: params.endDate });
+  if (params.vehicleId) query.set("vehicle_id", params.vehicleId);
+  return apiRequest<DistanceRow[]>(`/reports/distance?${query.toString()}`);
+}
+
+export function fetchIdleReport(params: ReportRangeParams): Promise<IdleRow[]> {
+  const query = new URLSearchParams({ start_date: params.startDate, end_date: params.endDate });
+  if (params.vehicleId) query.set("vehicle_id", params.vehicleId);
+  return apiRequest<IdleRow[]>(`/reports/idle?${query.toString()}`);
+}
+
+export function fetchOverspeedReport(params: ReportRangeParams): Promise<OverspeedRow[]> {
+  const query = new URLSearchParams({ start_date: params.startDate, end_date: params.endDate });
+  if (params.vehicleId) query.set("vehicle_id", params.vehicleId);
+  return apiRequest<OverspeedRow[]>(`/reports/overspeed?${query.toString()}`);
+}
+
+export function fetchOfflineVehiclesReport(minutes = 30): Promise<OfflineVehicleRow[]> {
+  return apiRequest<OfflineVehicleRow[]>(`/reports/offline-vehicles?minutes=${minutes}`);
+}
+
+export function fetchDeviceHealthReport(deviceId?: string): Promise<DeviceHealthRow[]> {
+  const query = deviceId ? `?device_id=${deviceId}` : "";
+  return apiRequest<DeviceHealthRow[]>(`/reports/device-health${query}`);
+}
+
+export function fetchFleetUtilizationReport(startDate: string, endDate: string): Promise<FleetUtilizationRow> {
+  return apiRequest<FleetUtilizationRow>(`/reports/fleet-utilization?start_date=${startDate}&end_date=${endDate}`);
 }
 
 export interface DeviceListParams {

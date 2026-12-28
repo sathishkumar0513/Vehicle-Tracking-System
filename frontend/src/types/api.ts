@@ -390,6 +390,89 @@ export interface DriverUpdatePayload {
   notes: string | null;
 }
 
+export interface DailyMovementRow {
+  report_date: string;
+  vehicle_id: string;
+  registration_number: string;
+  distance_km: number;
+  duration_seconds: number;
+  moving_seconds: number;
+  stoppage_seconds: number;
+  trips_count: number;
+  max_speed_kmh: number | null;
+}
+
+export interface TripReportRow {
+  trip_id: string;
+  vehicle_id: string;
+  registration_number: string;
+  status: string;
+  start_time: string;
+  end_time: string | null;
+  distance_km: number;
+  duration_seconds: number | null;
+  moving_seconds: number | null;
+  stoppage_seconds: number | null;
+  avg_speed_kmh: number | null;
+  max_speed_kmh: number | null;
+}
+
+export interface DistanceRow {
+  vehicle_id: string;
+  registration_number: string;
+  distance_km: number;
+  trips_count: number;
+  duration_seconds: number;
+}
+
+export interface IdleRow {
+  vehicle_id: string;
+  registration_number: string;
+  idle_seconds: number;
+  moving_seconds: number;
+  distance_km: number;
+}
+
+export interface OverspeedRow {
+  alert_id: string;
+  vehicle_id: string | null;
+  registration_number: string | null;
+  occurred_at: string;
+  speed_kmh: number | null;
+  threshold_kmh: number | null;
+  message: string;
+}
+
+export interface OfflineVehicleRow {
+  vehicle_id: string;
+  registration_number: string;
+  device_id: string | null;
+  last_communication_at: string | null;
+  minutes_offline: number | null;
+}
+
+export interface DeviceHealthRow {
+  device_id: string;
+  imei: string;
+  vehicle_id: string | null;
+  registration_number: string | null;
+  recorded_at: string;
+  online: boolean | null;
+  gps_fix: boolean | null;
+  satellites: number | null;
+  signal_strength: number | null;
+  battery_voltage: number | null;
+}
+
+export interface FleetUtilizationRow {
+  total_vehicles: number;
+  active_vehicles: number;
+  vehicles_with_trips: number;
+  total_distance_km: number;
+  total_trips: number;
+  total_duration_seconds: number;
+}
+
 export interface AlertFeedItem {
   id: string;
   vehicleId: string | null;

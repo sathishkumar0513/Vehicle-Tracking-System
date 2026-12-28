@@ -6,6 +6,7 @@ import {
   MapPin,
   Route as RouteIcon,
   Settings,
+  BarChart3,
   ShieldCheck,
   Truck,
   User,
@@ -42,6 +43,7 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
   const canReadVehicles = permissions.includes("vehicles.read");
   const canReadDevices = permissions.includes("devices.read");
   const canReadDrivers = permissions.includes("drivers.read");
+  const canReadReports = permissions.includes("reports.read");
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
   const canReadUsers = permissions.includes("users.read");
@@ -83,6 +85,12 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
               <NavLink to="/drivers" className={navLinkClass}>
                 <User size={14} />
                 Drivers
+              </NavLink>
+            ) : null}
+            {canReadReports ? (
+              <NavLink to="/reports" className={navLinkClass}>
+                <BarChart3 size={14} />
+                Reports
               </NavLink>
             ) : null}
             {canReadTrips ? (
