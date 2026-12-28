@@ -8,6 +8,7 @@ import { LoginPage } from "@/features/auth/LoginPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { TripsPage } from "@/features/trips/TripsPage";
+import { SettingsPage } from "@/features/settings/SettingsPage";
 import { UsersPage } from "@/features/users/UsersPage";
 import { VehiclesPage } from "@/features/vehicles/VehiclesPage";
 import { useAuthStore } from "@/stores/auth";
@@ -55,6 +56,7 @@ function AuthenticatedApp() {
   const canReadVehicles = can("vehicles.read");
   const canReadDevices = can("devices.read");
   const canReadUsers = can("users.read");
+  const canReadCompany = can("company.read");
   const canReadTrips = can("trips.read");
   const canReadAlerts = can("alerts.read");
   const home =
@@ -65,6 +67,7 @@ function AuthenticatedApp() {
       { allowed: canReadVehicles, path: "/vehicles" },
       { allowed: canReadDevices, path: "/devices" },
       { allowed: canReadUsers, path: "/users" },
+      { allowed: canReadCompany, path: "/settings" },
     ].find((module) => module.allowed)?.path ?? "";
   if (!home) {
     return <NoModuleAccess />;
@@ -91,6 +94,14 @@ function AuthenticatedApp() {
         <Route
           path="/users"
           element={canReadUsers ? <UsersPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/settings"
+          element={canReadCompany ? <SettingsPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/company/settings"
+          element={canReadCompany ? <SettingsPage /> : <Navigate to={home} replace />}
         />
         <Route
           path="/alerts"

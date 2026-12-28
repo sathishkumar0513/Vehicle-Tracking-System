@@ -92,8 +92,13 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   users with search and shows user details. Users with `users.invite` can invite a user with
   a role (new users need a full name and password of at least 10 characters); users with
   `users.update` can edit name, phone, role and status; users with `users.remove` can remove
-  a user. Role names come from `/roles` when the role has `roles.read`. The company
-  settings frontend module is pending.
+  a user. Role names come from `/roles` when the role has `roles.read`.
+- The frontend company settings module (`frontend/src/features/settings`, route `/settings`)
+  shows and edits the company profile through `/companies/{id}` and the company settings
+  through `/company/settings`. Users with `company.read` can view them; users with
+  `company.manage` can edit the profile (name, email, phone, address, timezone) and the
+  settings (timezone, distance and speed units, currency, offline, overspeed and stoppage
+  thresholds).
 - Trip detection runs inside position ingestion. It creates `trips`, `trip_points` and
   `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
   `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
@@ -154,7 +159,7 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts, frontend alerts module (filters, details, notification records, acknowledge/resolve), frontend alert rules module (list, create, edit, delete), frontend trips module (filters, details, route map, events), frontend vehicles module (search, filters, create, edit, archive), frontend devices module (search, status filter, register, edit, assign/unassign, assignment history, health), frontend users module (search, invite, edit, remove) done; company settings frontend module, geofence/device-online/emergency alert types and notification providers pending |
+| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts, frontend alerts module (filters, details, notification records, acknowledge/resolve), frontend alert rules module (list, create, edit, delete), frontend trips module (filters, details, route map, events), frontend vehicles module (search, filters, create, edit, archive), frontend devices module (search, status filter, register, edit, assign/unassign, assignment history, health), frontend users module (search, invite, edit, remove), frontend company settings module (profile and settings view/edit) done; geofence/device-online/emergency alert types and notification providers pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |

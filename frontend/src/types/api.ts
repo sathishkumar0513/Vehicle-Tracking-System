@@ -371,3 +371,46 @@ export interface AlertFeedItem {
   message: string;
   isNew: boolean;
 }
+
+export interface CompanyRead {
+  id: string;
+  name: string;
+  code: string;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  status: string;
+  timezone: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CompanyUpdatePayload {
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  timezone?: string | null;
+}
+
+export interface CompanySettingsRead {
+  tenant_id: string;
+  timezone: string;
+  distance_unit: string;
+  speed_unit: string;
+  currency: string;
+  offline_threshold_minutes: number;
+  overspeed_threshold_kmh: string | number | null;
+  stoppage_threshold_minutes: number;
+  updated_at: string;
+}
+
+export interface CompanySettingsUpdatePayload {
+  timezone?: string | null;
+  distance_unit?: string | null;
+  speed_unit?: string | null;
+  currency?: string | null;
+  offline_threshold_minutes?: number | null;
+  overspeed_threshold_kmh?: number | null;
+  stoppage_threshold_minutes?: number | null;
+}

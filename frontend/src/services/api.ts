@@ -3,6 +3,10 @@ import type {
   AlertRulePayload,
   AlertRuleRead,
   AuthResponse,
+  CompanyRead,
+  CompanySettingsRead,
+  CompanySettingsUpdatePayload,
+  CompanyUpdatePayload,
   CompanyUserRead,
   CurrentPositionRead,
   Device,
@@ -326,6 +330,33 @@ export function updateUser(
 
 export function removeUser(userId: string): Promise<void> {
   return apiRequest<void>(`/users/${userId}`, { method: "DELETE" });
+}
+
+export function fetchCompany(companyId: string): Promise<CompanyRead> {
+  return apiRequest<CompanyRead>(`/companies/${companyId}`);
+}
+
+export function updateCompany(
+  companyId: string,
+  payload: CompanyUpdatePayload,
+): Promise<CompanyRead> {
+  return apiRequest<CompanyRead>(`/companies/${companyId}`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function fetchCompanySettings(): Promise<CompanySettingsRead> {
+  return apiRequest<CompanySettingsRead>("/company/settings");
+}
+
+export function updateCompanySettings(
+  payload: CompanySettingsUpdatePayload,
+): Promise<CompanySettingsRead> {
+  return apiRequest<CompanySettingsRead>("/company/settings", {
+    method: "PATCH",
+    body: payload,
+  });
 }
 
 export interface AlertListParams {

@@ -5,6 +5,7 @@ import {
   LogOut,
   MapPin,
   Route as RouteIcon,
+  Settings,
   ShieldCheck,
   Truck,
   Users,
@@ -42,6 +43,7 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
   const canReadUsers = permissions.includes("users.read");
+  const canReadCompany = permissions.includes("company.read");
 
   return (
     <div className="flex h-full flex-col bg-slate-100 text-slate-900">
@@ -97,6 +99,12 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
               <NavLink to="/users" className={navLinkClass}>
                 <Users size={14} />
                 Users
+              </NavLink>
+            ) : null}
+            {canReadCompany ? (
+              <NavLink to="/settings" className={navLinkClass}>
+                <Settings size={14} />
+                Settings
               </NavLink>
             ) : null}
           </nav>
