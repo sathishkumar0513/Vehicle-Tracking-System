@@ -6,7 +6,11 @@ import type {
   CurrentPositionRead,
   NotificationRead,
   Page,
+  TripDetailRead,
+  TripRead,
   Vehicle,
+  VehicleCategoryRead,
+  VehiclePayload,
 } from "@/types/api";
 import {
   clearSession,
@@ -182,18 +186,62 @@ export function fetchCurrentPositions(): Promise<CurrentPositionRead[]> {
   return apiRequest<CurrentPositionRead[]>("/tracking/current");
 }
 
+export interface VehicleListParams {
+  search?: string;
+  status?: string;
+  category?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchVehicles({
+  search,
+  status,
+  category,
+  page = 1,
+  pageSize = 25,
+}: VehicleListParams = {}): Promise<Page<Vehicle>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (search) {
+    params.set("search", search);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  if (category) {
+    params.set("category", category);
+  }
+  return apiRequest<Page<Vehicle>>(`/vehicles?${params.toString()}`);
+}
+
 export async function fetchActiveVehicles(): Promise<Vehicle[]> {
   const items: Vehicle[] = [];
   for (let page = 1; page <= MAX_TRACKED_VEHICLES / VEHICLE_PAGE_SIZE; page += 1) {
-    const result = await apiRequest<Page<Vehicle>>(
-      `/vehicles?status=active&page=${page}&page_size=${VEHICLE_PAGE_SIZE}`,
-    );
+    const result = await fetchVehicles({ status: "active", page, pageSize: VEHICLE_PAGE_SIZE });
     items.push(...result.items);
     if (items.length >= result.total || result.items.length < VEHICLE_PAGE_SIZE) {
       break;
     }
   }
   return items.slice(0, MAX_TRACKED_VEHICLES);
+}
+
+export function fetchVehicleCategories(): Promise<VehicleCategoryRead[]> {
+  return apiRequest<VehicleCategoryRead[]>("/vehicle-categories");
+}
+
+export function createVehicle(payload: VehiclePayload): Promise<Vehicle> {
+  return apiRequest<Vehicle>("/vehicles", { method: "POST", body: payload });
+}
+
+export function updateVehicle(vehicleId: string, payload: VehiclePayload): Promise<Vehicle> {
+  return apiRequest<Vehicle>(`/vehicles/${vehicleId}`, { method: "PATCH", body: payload });
+}
+
+export function archiveVehicle(vehicleId: string): Promise<void> {
+  return apiRequest<void>(`/vehicles/${vehicleId}`, { method: "DELETE" });
 }
 
 export interface AlertListParams {
@@ -283,6 +331,45 @@ export function updateAlertRule(
 
 export function deleteAlertRule(ruleId: string): Promise<void> {
   return apiRequest<void>(`/alerts/rules/${ruleId}`, { method: "DELETE" });
+}
+
+export interface TripListParams {
+  vehicleId?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchTrips({
+  vehicleId,
+  status,
+  from,
+  to,
+  page = 1,
+  pageSize = 25,
+}: TripListParams = {}): Promise<Page<TripRead>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (vehicleId) {
+    params.set("vehicle_id", vehicleId);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  if (from) {
+    params.set("from", from);
+  }
+  if (to) {
+    params.set("to", to);
+  }
+  return apiRequest<Page<TripRead>>(`/trips?${params.toString()}`);
+}
+
+export function fetchTripDetail(tripId: string): Promise<TripDetailRead> {
+  return apiRequest<TripDetailRead>(`/trips/${tripId}`);
 }
 
 export function trackingWebSocketUrl(): string {

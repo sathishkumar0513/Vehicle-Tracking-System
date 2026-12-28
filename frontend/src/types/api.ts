@@ -47,8 +47,43 @@ export interface Vehicle {
   registration_number: string;
   category_code: string;
   category_name: string;
+  manufacturer: string | null;
+  model: string | null;
+  year: number | null;
+  fuel_type: string | null;
+  chassis_number: string | null;
+  engine_number: string | null;
+  registration_expiry: string | null;
+  insurance_expiry: string | null;
+  fitness_expiry: string | null;
   status: string;
+  odometer_km: string | number | null;
   assigned_device: AssignedDeviceSummary | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VehicleCategoryRead {
+  code: string;
+  name: string;
+  description: string | null;
+  default_speed_limit_kmh: number | null;
+}
+
+export interface VehiclePayload {
+  registration_number: string;
+  category: string;
+  manufacturer: string | null;
+  model: string | null;
+  year: number | null;
+  fuel_type: string | null;
+  chassis_number: string | null;
+  engine_number: string | null;
+  registration_expiry: string | null;
+  insurance_expiry: string | null;
+  fitness_expiry: string | null;
+  status: string;
+  odometer_km: number | null;
 }
 
 export interface CurrentPositionRead {
@@ -173,6 +208,52 @@ export interface WsAlertMessage {
   occurred_at: string;
   message: string;
   details: Record<string, unknown>;
+}
+
+export interface TripRead {
+  id: string;
+  vehicle_id: string;
+  registration_number: string;
+  device_id: string;
+  status: string;
+  start_time: string;
+  end_time: string | null;
+  start_position_id: string | null;
+  end_position_id: string | null;
+  start_address: string | null;
+  end_address: string | null;
+  distance_km: number;
+  duration_seconds: number | null;
+  moving_seconds: number | null;
+  stoppage_seconds: number | null;
+  avg_speed_kmh: number | null;
+  max_speed_kmh: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TripPointRead {
+  id: string;
+  sequence: number;
+  position_id: string;
+  fix_time: string;
+  latitude: number;
+  longitude: number;
+  speed_kmh: number | null;
+  ignition: boolean | null;
+}
+
+export interface TripEventRead {
+  id: string;
+  event_type: string;
+  occurred_at: string;
+  position_id: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface TripDetailRead extends TripRead {
+  points: TripPointRead[];
+  events: TripEventRead[];
 }
 
 export interface AlertFeedItem {

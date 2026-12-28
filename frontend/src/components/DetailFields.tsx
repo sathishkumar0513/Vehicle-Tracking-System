@@ -11,6 +11,16 @@ export function DetailRow({ label, children }: { label: string; children: ReactN
   );
 }
 
+export function formatFieldValue(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "—";
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
 export function IdValue({ id }: { id: string | null }) {
   if (!id) {
     return <>—</>;

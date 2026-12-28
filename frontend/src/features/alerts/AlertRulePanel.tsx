@@ -1,6 +1,6 @@
 import { ShieldCheck, XCircle } from "lucide-react";
 
-import { DetailRow, IdValue } from "@/features/alerts/DetailFields";
+import { DetailRow, IdValue } from "@/components/DetailFields";
 import {
   ALERT_TYPES,
   SEVERITIES,

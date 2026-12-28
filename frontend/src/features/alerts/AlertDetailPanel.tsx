@@ -1,6 +1,6 @@
 import { CheckCircle2, ShieldCheck, TriangleAlert, XCircle } from "lucide-react";
 
-import { DetailRow, IdValue } from "@/features/alerts/DetailFields";
+import { DetailRow, IdValue, formatFieldValue } from "@/components/DetailFields";
 import {
   alertStatusClass,
   alertStatusLabel,
@@ -24,16 +24,6 @@ interface AlertDetailPanelProps {
   onAcknowledge: () => void;
   onResolve: () => void;
   onRetry: () => void;
-}
-
-function formatDetailValue(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "—";
-  }
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return JSON.stringify(value);
 }
 
 export function AlertDetailPanel({
@@ -206,7 +196,7 @@ export function AlertDetailPanel({
               <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
                 {Object.entries(alert.details).map(([key, value]) => (
                   <DetailRow key={key} label={key}>
-                    <span className="break-all">{formatDetailValue(value)}</span>
+                    <span className="break-all">{formatFieldValue(value)}</span>
                   </DetailRow>
                 ))}
               </dl>

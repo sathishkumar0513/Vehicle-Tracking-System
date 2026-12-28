@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Bell, LogOut, MapPin, ShieldCheck } from "lucide-react";
+import { Bell, LogOut, MapPin, Route as RouteIcon, ShieldCheck, Truck } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { useAuthStore } from "@/stores/auth";
@@ -28,6 +28,8 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
     memberships.find((membership) => membership.company_id === activeCompanyId)?.company_name ??
     "My company";
   const canTrack = permissions.includes("tracking.read");
+  const canReadVehicles = permissions.includes("vehicles.read");
+  const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
 
   return (
@@ -43,11 +45,23 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
             </p>
             <h1 className="text-base font-semibold text-brand-900">{companyName}</h1>
           </div>
-          <nav className="ml-2 flex items-center gap-1" aria-label="Main navigation">
+          <nav className="ml-2 flex flex-wrap items-center gap-1" aria-label="Main navigation">
             {canTrack ? (
               <NavLink to="/live" className={navLinkClass}>
                 <MapPin size={14} />
                 Live map
+              </NavLink>
+            ) : null}
+            {canReadVehicles ? (
+              <NavLink to="/vehicles" className={navLinkClass}>
+                <Truck size={14} />
+                Vehicles
+              </NavLink>
+            ) : null}
+            {canReadTrips ? (
+              <NavLink to="/trips" className={navLinkClass}>
+                <RouteIcon size={14} />
+                Trips
               </NavLink>
             ) : null}
             {canReadAlerts ? (
