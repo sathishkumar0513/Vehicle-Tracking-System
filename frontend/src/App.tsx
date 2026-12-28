@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { LogOut, ShieldAlert } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
+import { AlertRulesPage } from "@/features/alerts/AlertRulesPage";
 import { AlertsPage } from "@/features/alerts/AlertsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
@@ -61,6 +62,10 @@ function AuthenticatedApp() {
         <Route
           path="/alerts"
           element={canReadAlerts ? <AlertsPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/alerts/rules"
+          element={canReadAlerts ? <AlertRulesPage /> : <Navigate to={home} replace />}
         />
         <Route path="*" element={<Navigate to={home} replace />} />
       </Routes>

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Bell, LogOut, MapPin } from "lucide-react";
+import { Bell, LogOut, MapPin, ShieldCheck } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 import { useAuthStore } from "@/stores/auth";
@@ -51,10 +51,16 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
               </NavLink>
             ) : null}
             {canReadAlerts ? (
-              <NavLink to="/alerts" className={navLinkClass}>
-                <Bell size={14} />
-                Alerts
-              </NavLink>
+              <>
+                <NavLink to="/alerts" end className={navLinkClass}>
+                  <Bell size={14} />
+                  Alerts
+                </NavLink>
+                <NavLink to="/alerts/rules" className={navLinkClass}>
+                  <ShieldCheck size={14} />
+                  Alert rules
+                </NavLink>
+              </>
             ) : null}
           </nav>
         </div>

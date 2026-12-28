@@ -1,5 +1,5 @@
 import { formatLabel } from "@/features/tracking/presentation";
-import type { AlertRead } from "@/types/api";
+import type { AlertRead, AlertRuleRead } from "@/types/api";
 import { shortId } from "@/utils/format";
 
 export const ALERT_STATUSES = ["open", "acknowledged", "resolved"] as const;
@@ -80,4 +80,96 @@ export function vehicleLabel(alert: AlertRead): string {
     return "Fleet";
   }
   return alert.registration_number ?? `Vehicle ${shortId(alert.vehicle_id)}`;
+}
+
+export const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+
+export const THRESHOLD_CONFIG: Record<
+  string,
+  { key: string; label: string; defaultValue: string }
+> = {
+  overspeed: { key: "speed_kmh", label: "Speed threshold (km/h)", defaultValue: "60" },
+  offline: { key: "offline_minutes", label: "Offline after (minutes)", defaultValue: "15" },
+  unusual_stoppage: {
+    key: "stoppage_minutes",
+    label: "Stoppage after (minutes)",
+    defaultValue: "30",
+  },
+};
+
+export interface RuleFormValues {
+  name: string;
+  description: string;
+  alertType: string;
+  severity: string;
+  vehicleId: string;
+  thresholdValue: string;
+  cooldownSeconds: string;
+  isActive: boolean;
+}
+
+export function defaultRuleForm(alertType: string): RuleFormValues {
+  return {
+    name: "",
+    description: "",
+    alertType,
+    severity: "medium",
+    vehicleId: "",
+    thresholdValue: THRESHOLD_CONFIG[alertType]?.defaultValue ?? "",
+    cooldownSeconds: "0",
+    isActive: true,
+  };
+}
+
+export function thresholdKey(alertType: string): string | null {
+  return THRESHOLD_CONFIG[alertType]?.key ?? null;
+}
+
+export function thresholdValue(rule: AlertRuleRead): string {
+  const key = thresholdKey(rule.alert_type);
+  if (!key) {
+    return "";
+  }
+  const value = rule.threshold[key];
+  return value === undefined || value === null ? "" : String(value);
+}
+
+export function thresholdSummary(rule: AlertRuleRead): string {
+  const key = thresholdKey(rule.alert_type);
+  if (!key) {
+    return "No threshold";
+  }
+  const value = rule.threshold[key];
+  if (value === undefined || value === null) {
+    return "—";
+  }
+  if (key === "speed_kmh") {
+    return `Speed above ${String(value)} km/h`;
+  }
+  if (key === "offline_minutes") {
+    return `Offline for ${String(value)} min`;
+  }
+  return `Stoppage for ${String(value)} min`;
+}
+
+export function ruleScopeLabel(rule: AlertRuleRead): string {
+  if (!rule.vehicle_id) {
+    return "All vehicles";
+  }
+  return rule.vehicle_registration_number ?? `Vehicle ${shortId(rule.vehicle_id)}`;
+}
+
+export function formatCooldown(seconds: number): string {
+  if (seconds <= 0) {
+    return "No cooldown";
+  }
+  if (seconds % 3600 === 0) {
+    const hours = seconds / 3600;
+    return `${hours} h cooldown`;
+  }
+  if (seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} min cooldown`;
+  }
+  return `${seconds} s cooldown`;
 }

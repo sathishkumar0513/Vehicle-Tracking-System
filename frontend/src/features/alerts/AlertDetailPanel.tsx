@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import { CheckCircle2, ShieldCheck, TriangleAlert, XCircle } from "lucide-react";
 
+import { DetailRow, IdValue } from "@/features/alerts/DetailFields";
 import {
   alertStatusClass,
   alertStatusLabel,
@@ -11,7 +11,7 @@ import {
 } from "@/features/alerts/presentation";
 import { severityClass } from "@/features/tracking/presentation";
 import type { AlertRead, NotificationRead } from "@/types/api";
-import { formatDateTime, shortId } from "@/utils/format";
+import { formatDateTime } from "@/utils/format";
 
 interface AlertDetailPanelProps {
   alert: AlertRead | null;
@@ -34,26 +34,6 @@ function formatDetailValue(value: unknown): string {
     return String(value);
   }
   return JSON.stringify(value);
-}
-
-function DetailRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
-      <dd className="break-words text-xs text-slate-700">{children}</dd>
-    </div>
-  );
-}
-
-function IdValue({ id }: { id: string | null }) {
-  if (!id) {
-    return <>—</>;
-  }
-  return (
-    <span title={id} className="font-mono">
-      {shortId(id)}
-    </span>
-  );
 }
 
 export function AlertDetailPanel({

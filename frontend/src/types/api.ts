@@ -114,6 +114,34 @@ export interface NotificationRead {
   delivery_logs: NotificationDeliveryLogRead[];
 }
 
+export interface AlertRuleRead {
+  id: string;
+  name: string;
+  description: string | null;
+  alert_type: string;
+  severity: string;
+  vehicle_id: string | null;
+  vehicle_registration_number: string | null;
+  threshold: Record<string, unknown>;
+  cooldown_seconds: number;
+  is_active: boolean;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AlertRulePayload {
+  name: string;
+  description: string | null;
+  alert_type: string;
+  severity: string;
+  vehicle_id: string | null;
+  threshold: Record<string, number>;
+  cooldown_seconds: number;
+  is_active: boolean;
+}
+
 export interface LivePosition {
   latitude: number;
   longitude: number;

@@ -1,5 +1,7 @@
 import type {
   AlertRead,
+  AlertRulePayload,
+  AlertRuleRead,
   AuthResponse,
   CurrentPositionRead,
   NotificationRead,
@@ -238,6 +240,49 @@ export function acknowledgeAlert(alertId: string): Promise<AlertRead> {
 
 export function resolveAlert(alertId: string): Promise<AlertRead> {
   return apiRequest<AlertRead>(`/alerts/${alertId}/resolve`, { method: "POST" });
+}
+
+export interface AlertRuleListParams {
+  type?: string;
+  isActive?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchAlertRules({
+  type,
+  isActive,
+  page = 1,
+  pageSize = 25,
+}: AlertRuleListParams = {}): Promise<Page<AlertRuleRead>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (type) {
+    params.set("type", type);
+  }
+  if (isActive !== undefined) {
+    params.set("is_active", String(isActive));
+  }
+  return apiRequest<Page<AlertRuleRead>>(`/alerts/rules?${params.toString()}`);
+}
+
+export function createAlertRule(payload: AlertRulePayload): Promise<AlertRuleRead> {
+  return apiRequest<AlertRuleRead>("/alerts/rules", { method: "POST", body: payload });
+}
+
+export function updateAlertRule(
+  ruleId: string,
+  payload: AlertRulePayload,
+): Promise<AlertRuleRead> {
+  return apiRequest<AlertRuleRead>(`/alerts/rules/${ruleId}`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function deleteAlertRule(ruleId: string): Promise<void> {
+  return apiRequest<void>(`/alerts/rules/${ruleId}`, { method: "DELETE" });
 }
 
 export function trackingWebSocketUrl(): string {

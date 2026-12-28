@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bell, ChevronLeft, ChevronRight, RefreshCw, TriangleAlert } from "lucide-react";
+import { Bell, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { Pagination } from "@/components/Pagination";
 import { AlertDetailPanel } from "@/features/alerts/AlertDetailPanel";
 import {
   ALERT_STATUSES,
@@ -148,8 +149,6 @@ export function AlertsPage() {
   };
 
   const total = list?.total ?? 0;
-  const start = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const end = Math.min(total, page * PAGE_SIZE);
   const items = list?.items ?? [];
 
   return (
@@ -286,31 +285,14 @@ export function AlertsPage() {
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
-            <span>
-              {total === 0 ? "0 alerts" : `Showing ${start}–${end} of ${total}`}
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setPage((value) => Math.max(1, value - 1))}
-                disabled={page <= 1 || listLoading}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 px-2 py-1 font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <ChevronLeft size={13} />
-                Previous
-              </button>
-              <button
-                type="button"
-                onClick={() => setPage((value) => value + 1)}
-                disabled={end >= total || listLoading}
-                className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 px-2 py-1 font-medium text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Next
-                <ChevronRight size={13} />
-              </button>
-            </div>
-          </div>
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            loading={listLoading}
+            itemLabel="alerts"
+            onPageChange={setPage}
+          />
         </section>
 
         <AlertDetailPanel
