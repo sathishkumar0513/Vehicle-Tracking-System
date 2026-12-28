@@ -37,7 +37,7 @@ export function LoginPage() {
             <p className="text-xs font-semibold uppercase tracking-widest text-brand-500">
               SAJO VTS
             </p>
-            <h1 className="text-xl font-semibold text-brand-900">Sign in to live tracking</h1>
+            <h1 className="text-xl font-semibold text-brand-900">Sign in to SAJO VTS</h1>
           </div>
         </div>
 
@@ -87,8 +87,8 @@ export function LoginPage() {
         </form>
 
         <p className="mt-4 text-xs leading-5 text-slate-500">
-          Use your company account. The live map needs the tracking permission. Your
-          refresh token is kept for this browser tab only.
+          Use your company account. The live map and alerts need a company membership
+          with access. Your refresh token is kept for this browser tab only.
         </p>
       </section>
     </main>

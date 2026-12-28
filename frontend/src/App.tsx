@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { LogOut, ShieldAlert } from "lucide-react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
+import { AlertsPage } from "@/features/alerts/AlertsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { useAuthStore } from "@/stores/auth";
@@ -13,17 +15,17 @@ function Splash() {
   );
 }
 
-function NoTrackingAccess() {
+function NoModuleAccess() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   return (
     <main className="flex min-h-full items-center justify-center bg-slate-100 p-6">
       <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
         <ShieldAlert className="mx-auto text-amber-500" size={28} />
-        <h1 className="mt-3 text-lg font-semibold text-brand-900">Live map is not available</h1>
+        <h1 className="mt-3 text-lg font-semibold text-brand-900">SAJO VTS is not available</h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          This account needs a company membership with the tracking permission to view the
-          live map.
+          This account needs a company membership with the tracking or alerts permission to
+          open SAJO VTS.
         </p>
         {user ? (
           <p className="mt-1 text-xs text-slate-500">Signed in as {user.email}</p>
@@ -43,10 +45,27 @@ function NoTrackingAccess() {
 
 function AuthenticatedApp() {
   const permissions = useAuthStore((state) => state.permissions);
-  if (!permissions.includes("tracking.read")) {
-    return <NoTrackingAccess />;
+  const canTrack = permissions.includes("tracking.read");
+  const canReadAlerts = permissions.includes("alerts.read");
+  if (!canTrack && !canReadAlerts) {
+    return <NoModuleAccess />;
   }
-  return <LiveMapPage />;
+  const home = canTrack ? "/live" : "/alerts";
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route
+          path="/live"
+          element={canTrack ? <LiveMapPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/alerts"
+          element={canReadAlerts ? <AlertsPage /> : <Navigate to={home} replace />}
+        />
+        <Route path="*" element={<Navigate to={home} replace />} />
+      </Routes>
+    </BrowserRouter>
+  );
 }
 
 export default function App() {

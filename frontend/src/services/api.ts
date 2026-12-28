@@ -2,6 +2,7 @@ import type {
   AlertRead,
   AuthResponse,
   CurrentPositionRead,
+  NotificationRead,
   Page,
   Vehicle,
 } from "@/types/api";
@@ -193,9 +194,50 @@ export async function fetchActiveVehicles(): Promise<Vehicle[]> {
   return items.slice(0, MAX_TRACKED_VEHICLES);
 }
 
+export interface AlertListParams {
+  status?: string;
+  type?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchAlerts({
+  status,
+  type,
+  page = 1,
+  pageSize = 25,
+}: AlertListParams = {}): Promise<Page<AlertRead>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (status) {
+    params.set("status", status);
+  }
+  if (type) {
+    params.set("type", type);
+  }
+  return apiRequest<Page<AlertRead>>(`/alerts?${params.toString()}`);
+}
+
 export async function fetchRecentAlerts(pageSize = 25): Promise<AlertRead[]> {
-  const result = await apiRequest<Page<AlertRead>>(`/alerts?page_size=${pageSize}`);
+  const result = await fetchAlerts({ pageSize });
   return result.items;
+}
+
+export function fetchAlert(alertId: string): Promise<AlertRead> {
+  return apiRequest<AlertRead>(`/alerts/${alertId}`);
+}
+
+export function fetchAlertNotifications(alertId: string): Promise<NotificationRead[]> {
+  return apiRequest<NotificationRead[]>(`/alerts/${alertId}/notifications`);
+}
+
+export function acknowledgeAlert(alertId: string): Promise<AlertRead> {
+  return apiRequest<AlertRead>(`/alerts/${alertId}/acknowledge`, { method: "POST" });
+}
+
+export function resolveAlert(alertId: string): Promise<AlertRead> {
+  return apiRequest<AlertRead>(`/alerts/${alertId}/resolve`, { method: "POST" });
 }
 
 export function trackingWebSocketUrl(): string {

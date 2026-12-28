@@ -71,12 +71,47 @@ export interface AlertRead {
   id: string;
   vehicle_id: string | null;
   registration_number: string | null;
+  device_id: string | null;
+  trip_id: string | null;
+  rule_id: string | null;
   alert_type: string;
   severity: string;
   status: string;
   occurred_at: string;
+  position_id: string | null;
   message: string;
   details: Record<string, unknown>;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationDeliveryLogRead {
+  id: string;
+  channel: string;
+  provider: string;
+  attempt: number;
+  status: string;
+  provider_message_id: string | null;
+  error: string | null;
+  attempted_at: string;
+  created_at: string;
+}
+
+export interface NotificationRead {
+  id: string;
+  alert_id: string;
+  channel: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+  delivery_logs: NotificationDeliveryLogRead[];
 }
 
 export interface LivePosition {

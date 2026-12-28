@@ -66,8 +66,12 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   `/ws/tracking` sends current positions and new alerts for subscribed tenant vehicles.
   The frontend live map UI (`frontend/src/features/tracking`) logs in with `/auth/login`,
   loads active vehicles, current positions and recent alerts through the existing APIs,
-  subscribes to `/ws/tracking`, and shows live positions and alerts. Event processing and
-  other frontend modules are pending.
+  subscribes to `/ws/tracking`, and shows live positions and alerts.
+- The frontend alerts module (`frontend/src/features/alerts`, route `/alerts`) lists alerts
+  with status and type filters and pagination, shows alert details and notification records
+  with delivery logs, and lets users with `alerts.manage` acknowledge or resolve alerts.
+  Users without `alerts.manage` can view alerts only. Event processing and other frontend
+  modules are pending.
 - Trip detection runs inside position ingestion. It creates `trips`, `trip_points` and
   `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
   `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
@@ -128,7 +132,7 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts done; geofence/device-online/emergency alert types and notification providers pending |
+| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts, frontend alerts module (filters, details, notification records, acknowledge/resolve) done; geofence/device-online/emergency alert types and notification providers pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, LogOut, MapPin, RefreshCw, TriangleAlert } from "lucide-react";
+import { Bell, RefreshCw, TriangleAlert } from "lucide-react";
 
+import { AppShell } from "@/components/AppShell";
 import { LiveMap } from "@/features/tracking/LiveMap";
 import { formatLabel, severityClass, statusMeta } from "@/features/tracking/presentation";
 import { useTrackingSocket, type SocketStatus } from "@/hooks/useTrackingSocket";
@@ -100,16 +101,10 @@ function toWsAlertFeedItem(message: WsAlertMessage): AlertFeedItem {
 }
 
 export function LiveMapPage() {
-  const user = useAuthStore((state) => state.user);
-  const memberships = useAuthStore((state) => state.memberships);
   const activeCompanyId = useAuthStore((state) => state.activeCompanyId);
   const permissions = useAuthStore((state) => state.permissions);
-  const logout = useAuthStore((state) => state.logout);
   const canReadAlerts = permissions.includes("alerts.read");
   const canReadVehicles = permissions.includes("vehicles.read");
-  const companyName =
-    memberships.find((membership) => membership.company_id === activeCompanyId)?.company_name ??
-    "My company";
 
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [trackedIds, setTrackedIds] = useState<string[]>([]);
@@ -237,44 +232,18 @@ export function LiveMapPage() {
   }, [positions]);
 
   const socketStyle = SOCKET_STYLES[socketStatus];
+  const socketPill = (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium ${socketStyle.pillClass}`}
+      title="Tracking WebSocket status"
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${socketStyle.dotClass}`} />
+      {socketStyle.label}
+    </span>
+  );
 
   return (
-    <div className="flex h-full flex-col bg-slate-100 text-slate-900">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-500 text-white">
-            <MapPin size={18} />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-brand-500">
-              SAJO VTS · Live map
-            </p>
-            <h1 className="text-base font-semibold text-brand-900">{companyName}</h1>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 text-xs">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-medium ${socketStyle.pillClass}`}
-            title="Tracking WebSocket status"
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${socketStyle.dotClass}`} />
-            {socketStyle.label}
-          </span>
-          <div className="hidden text-right sm:block">
-            <p className="font-medium text-slate-800">{user?.full_name ?? "User"}</p>
-            <p className="text-slate-500">{user?.email}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void logout()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 transition hover:bg-slate-50"
-          >
-            <LogOut size={14} />
-            Sign out
-          </button>
-        </div>
-      </header>
-
+    <AppShell statusSlot={socketPill}>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <aside className="flex max-h-56 w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r">
           <div className="border-b border-slate-100 px-4 py-3">
@@ -483,6 +452,6 @@ export function LiveMapPage() {
           </aside>
         ) : null}
       </main>
-    </div>
+    </AppShell>
   );
 }
