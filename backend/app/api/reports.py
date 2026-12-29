@@ -208,7 +208,7 @@ async def create_report_export(
     )
     session.add(export)
     await session.flush()
-    await report_export_service.generate_export(session, export)
+    export = await report_export_service.generate_export(session, export)
     return _export_to_read(export)
 
 
@@ -272,7 +272,7 @@ async def retry_report_export(
     export.completed_at = None
     export.expires_at = None
     await session.flush()
-    await report_export_service.generate_export(session, export)
+    export = await report_export_service.generate_export(session, export)
     return _export_to_read(export)
 
 

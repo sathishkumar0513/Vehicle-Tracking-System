@@ -188,8 +188,9 @@ async def cleanup_expired_exports(
     return {"files_removed": files_removed, "rows_deleted": deleted.rowcount or 0}
 
 
-async def generate_export(session: AsyncSession, export: ReportExport) -> None:
+async def generate_export(session: AsyncSession, export: ReportExport) -> ReportExport:
     """Generate one export and update its status."""
+    original_export = export
     tenant_id = export.tenant_id
     await apply_db_context(session, tenant_id=tenant_id)
     export.error = None
@@ -211,10 +212,31 @@ async def generate_export(session: AsyncSession, export: ReportExport) -> None:
         export.completed_at = now
         export.expires_at = now + timedelta(days=1)
         export.error = None
+        await session.commit()
+        return export
     except Exception as exc:  # Keep the failure reason for the user.
         now = datetime.now(timezone.utc)
-        export.status = "failed"
-        export.completed_at = now
-        export.error = f"Export failed: {exc}"
-    await apply_db_context(session, tenant_id=tenant_id)
-    await session.commit()
+        try:
+            export.status = "failed"
+            export.completed_at = now
+            export.error = f"Export failed: {exc}"
+            await session.commit()
+            return export
+        except Exception:
+            await session.rollback()
+            async with get_session_factory() as new_session:
+                await apply_db_context(new_session, tenant_id=tenant_id)
+                replacement = ReportExport(
+                    id=original_export.id,
+                    tenant_id=original_export.tenant_id,
+                    requested_by=original_export.requested_by,
+                    report_type=original_export.report_type,
+                    format=original_export.format,
+                    parameters=original_export.parameters or {},
+                    status="failed",
+                    completed_at=now,
+                    error=f"Export failed: {exc}",
+                )
+                new_session.add(replacement)
+                await new_session.commit()
+            return replacement
