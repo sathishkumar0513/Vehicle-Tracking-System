@@ -146,7 +146,7 @@ async def cleanup_expired_exports(
     for export in exports:
         if _remove_export_file(export.file_path):
             files_removed += 1
-        if export.created_at >= row_cutoff and export.file_path is not None:
+        if export.created_at >= row_cutoff:
             export.file_path = None
     await session.flush()
 
@@ -173,10 +173,7 @@ async def generate_export(session: AsyncSession, export: ReportExport) -> Report
         max_rows = get_settings().report_export_max_rows
         if len(rows) > max_rows:
             raise ValueError(f"export exceeds {max_rows} rows")
-        if export.format == "json":
-            ext = "json"
-        else:
-            ext = "csv"
+        ext = "json" if export.format == "json" else "csv"
         file_path = export_file_path(tenant_id, export.id, ext)
         if export.format == "json":
             with file_path.open("w", encoding="utf-8") as output:
