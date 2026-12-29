@@ -519,3 +519,59 @@ async def test_report_export_retry_unknown_type_stays_failed(client, platform_ad
     job = retried.json()
     assert job["status"] == "failed"
     assert job["error"] == "Export failed: start_date and end_date are required"
+
+
+async def test_export_rate_limit_and_quota_are_per_tenant(client, platform_admin):
+    from app.core.config import get_settings
+    from app.core.rate_limit import export_limiter
+
+    settings = get_settings()
+    original_rate = settings.report_export_rate_limit_per_minute
+    original_quota = settings.report_export_quota_per_day
+    settings.report_export_rate_limit_per_minute = 1
+    settings.report_export_quota_per_day = 2
+    export_limiter.reset()
+
+    try:
+        company_a = await create_company_with_admin(
+            client, platform_admin["access_token"], name="Export Rate A", admin_email="export-rate-a@co.in"
+        )
+        session_a = await login_ok(client, "export-rate-a@co.in")
+        headers_a = bearer(session_a["access_token"])
+
+        company_b = await create_company_with_admin(
+            client, platform_admin["access_token"], name="Export Rate B", admin_email="export-rate-b@co.in"
+        )
+        session_b = await login_ok(client, "export-rate-b@co.in")
+        headers_b = bearer(session_b["access_token"])
+
+        first = await client.post(
+            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
+        )
+        assert first.status_code == 201, first.text
+
+        limited = await client.post(
+            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
+        )
+        assert limited.status_code == 429, limited.text
+
+        other_tenant = await client.post(
+            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_b
+        )
+        assert other_tenant.status_code == 201, other_tenant.text
+
+        # Quota: second successful export for tenant A is allowed, third is blocked.
+        export_limiter.reset()
+        third = await client.post(
+            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
+        )
+        assert third.status_code == 201, third.text
+
+        quota_blocked = await client.post(
+            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
+        )
+        assert quota_blocked.status_code == 429, quota_blocked.text
+    finally:
+        settings.report_export_rate_limit_per_minute = original_rate
+        settings.report_export_quota_per_day = original_quota
+        export_limiter.reset()
