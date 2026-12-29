@@ -20,7 +20,6 @@ from app.schemas.report import (
     DailyMovementRow,
     DeviceHealthRow,
     DistanceRow,
-    FleetUtilizationRow,
     IdleRow,
     OfflineVehicleRow,
     OverspeedRow,
