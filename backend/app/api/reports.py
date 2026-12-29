@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Principal, ensure_tenant, require_permission
@@ -157,13 +158,14 @@ async def fleet_utilization_report(
         session, tenant_id=tenant_id, start_date=start_date, end_date=end_date
     )
 
-EXPORT_DIR = Path("exports")
-EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def _export_to_read(export: ReportExport) -> ReportExportRead:
+def _export_to_read(export: ReportExport, *, now: datetime | None = None) -> ReportExportRead:
+    now = now or datetime.now(timezone.utc)
     download_url = None
-    if export.status == "completed" and export.file_path:
+    if (
+        export.status == "completed"
+        and export.file_path
+        and (export.expires_at is None or export.expires_at > now)
+    ):
         download_url = f"/api/v1/reports/exports/{export.id}/download"
     return ReportExportRead(
         id=export.id,
@@ -216,9 +218,7 @@ async def create_report_export(
         else:
             content = report_export_service.render_csv(rows)
             ext = "csv"
-        tenant_dir = EXPORT_DIR / str(tenant_id)
-        tenant_dir.mkdir(parents=True, exist_ok=True)
-        file_path = tenant_dir / f"{export.id}.{ext}"
+        file_path = report_export_service.export_file_path(tenant_id, export.id, ext)
         file_path.write_text(content, encoding="utf-8")
         export.file_path = str(file_path)
         export.status = "completed"
@@ -233,6 +233,25 @@ async def create_report_export(
 
     await session.commit()
     return _export_to_read(export)
+
+
+@router.get("/reports/exports", response_model=list[ReportExportRead])
+async def list_report_exports(
+    limit: int = Query(default=20, ge=1, le=100),
+    principal: Principal = Depends(require_permission("reports.read")),
+    session: AsyncSession = Depends(get_db),
+) -> list[ReportExportRead]:
+    tenant_id = ensure_tenant(principal)
+    rows = (
+        await session.scalars(
+            select(ReportExport)
+            .where(ReportExport.tenant_id == tenant_id)
+            .order_by(ReportExport.created_at.desc(), ReportExport.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    now = datetime.now(timezone.utc)
+    return [_export_to_read(export, now=now) for export in rows]
 
 
 @router.get("/reports/exports/{export_id}", response_model=ReportExportRead)
@@ -262,6 +281,10 @@ async def download_report_export(
         from app.core.errors import api_error
 
         raise api_error(404, "not_found", "Export not available.")
+    if export.expires_at is not None and export.expires_at <= datetime.now(timezone.utc):
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Export has expired.")
     path = Path(export.file_path)
     if not path.exists():
         from app.core.errors import api_error

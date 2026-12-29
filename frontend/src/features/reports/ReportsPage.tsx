@@ -9,8 +9,10 @@ import {
   createReportExport,
   downloadReportExport,
   fetchFleetUtilizationReport,
-  fetchGeofences,
+  fetchReportExports,
+  fetchAllGeofences,
   fetchIdleReport,
+  fetchVehicles,
   fetchOfflineVehiclesReport,
   fetchOverspeedReport,
 } from "@/services/api";
@@ -22,8 +24,10 @@ import type {
   FleetUtilizationRow,
   GeofenceRead,
   IdleRow,
+  Vehicle,
   OfflineVehicleRow,
   OverspeedRow,
+  ReportExportRead,
 } from "@/types/api";
 import { formatDateTime, todayIso, weekAgoIso } from "@/utils/format";
 
@@ -33,15 +37,20 @@ export function ReportsPage() {
   const permissions = useAuthStore((state) => state.permissions);
   const canExport = permissions.includes("reports.export") && permissions.includes("reports.read");
   const canReadGeofences = permissions.includes("geofences.read");
+  const canReadVehicles = permissions.includes("vehicles.read");
 
   const [startDate, setStartDate] = useState(weekAgoIso());
   const [endDate, setEndDate] = useState(todayIso());
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recentExports, setRecentExports] = useState<ReportExportRead[]>([]);
+  const [loadingExports, setLoadingExports] = useState(false);
 
   const [geofences, setGeofences] = useState<GeofenceRead[]>([]);
   const [geofenceId, setGeofenceId] = useState("");
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [vehicleId, setVehicleId] = useState("");
   const [geofenceFormat, setGeofenceFormat] = useState<"csv" | "json">("csv");
   const [exportingGeofence, setExportingGeofence] = useState(false);
 
@@ -80,6 +89,26 @@ export function ReportsPage() {
     }
   };
 
+  const loadRecentExports = async () => {
+    setLoadingExports(true);
+    try {
+      setRecentExports(await fetchReportExports());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load recent exports.");
+    } finally {
+      setLoadingExports(false);
+    }
+  };
+
+  const handleDownloadExport = async (job: ReportExportRead) => {
+    setError(null);
+    try {
+      await downloadReportExport(job.id, `${job.report_type}.${job.format}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not download export.");
+    }
+  };
+
   const handleExport = async () => {
     setExporting(true);
     setError(null);
@@ -93,6 +122,7 @@ export function ReportsPage() {
       if (exportJob.download_url) {
         await downloadReportExport(exportJob.id, `fleet-utilization.${exportJob.format}`);
       }
+      await loadRecentExports();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not export report.");
     } finally {
@@ -110,10 +140,12 @@ export function ReportsPage() {
         start_date: startDate,
         end_date: endDate,
         geofence_id: geofenceId || undefined,
+        vehicle_id: vehicleId || undefined,
       });
       if (exportJob.download_url) {
         await downloadReportExport(exportJob.id, `geofence.${exportJob.format}`);
       }
+      await loadRecentExports();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not export geofence events.");
     } finally {
@@ -123,15 +155,44 @@ export function ReportsPage() {
 
   useEffect(() => {
     void load();
+    void loadRecentExports();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!canExport || !canReadGeofences) return;
-    fetchGeofences()
-      .then((result) => setGeofences(result.items))
+    fetchAllGeofences()
+      .then((items) => setGeofences(items))
       .catch(() => setError("Could not load geofences."));
   }, [canExport, canReadGeofences]);
+
+  useEffect(() => {
+    if (!canExport || !canReadVehicles) return;
+    let cancelled = false;
+    const loadVehicles = async () => {
+      try {
+        const all: Vehicle[] = [];
+        for (let page = 1; page <= 50; page += 1) {
+          const result = await fetchVehicles({ page, pageSize: 100 });
+          all.push(...result.items);
+          if (all.length >= result.total || result.items.length < 100) {
+            break;
+          }
+        }
+        if (!cancelled) {
+          setVehicles(all);
+        }
+      } catch {
+        if (!cancelled) {
+          setError("Could not load vehicles.");
+        }
+      }
+    };
+    void loadVehicles();
+    return () => {
+      cancelled = true;
+    };
+  }, [canExport, canReadVehicles]);
 
   return (
     <AppShell>
@@ -197,6 +258,23 @@ export function ReportsPage() {
                   </select>
                 </label>
               ) : null}
+              {canReadVehicles ? (
+                <label className="text-xs font-medium text-slate-700">
+                  Vehicle
+                  <select
+                    value={vehicleId}
+                    onChange={(e) => setVehicleId(e.target.value)}
+                    className={`${INPUT_CLASS} mt-1 block`}
+                  >
+                    <option value="">All vehicles</option>
+                    {vehicles.map((vehicle) => (
+                      <option key={vehicle.id} value={vehicle.id}>
+                        {vehicle.registration_number}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="text-xs font-medium text-slate-700">
                 Format
                 <select
@@ -220,6 +298,83 @@ export function ReportsPage() {
             </div>
           </section>
         ) : null}
+
+        <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-800">Recent exports</h2>
+              <p className="text-xs text-slate-500">
+                Files expire after 1 day. Expired exports stay listed for a short time but cannot be downloaded.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadRecentExports()}
+              disabled={loadingExports}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={loadingExports ? "animate-spin" : ""} />
+              Refresh
+            </button>
+          </div>
+          <div className="mt-3 overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-[11px] uppercase text-slate-500">
+                  <th className="px-3 py-2">Created</th>
+                  <th className="px-3 py-2">Report</th>
+                  <th className="px-3 py-2">Format</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Expires</th>
+                  <th className="px-3 py-2">Download</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentExports.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-4 text-center text-xs text-slate-500">
+                      {loadingExports ? "Loading exports..." : "No exports yet."}
+                    </td>
+                  </tr>
+                ) : (
+                  recentExports.map((job) => {
+                    const statusLabel =
+                      job.status === "completed"
+                        ? job.download_url
+                          ? "Ready"
+                          : "Expired"
+                        : job.status;
+                    return (
+                      <tr key={job.id} className="border-t border-slate-100">
+                        <td className="px-3 py-2 text-xs">{formatDateTime(job.created_at)}</td>
+                        <td className="px-3 py-2 text-xs">{job.report_type}</td>
+                        <td className="px-3 py-2 text-xs uppercase">{job.format}</td>
+                        <td className="px-3 py-2 text-xs">{statusLabel}</td>
+                        <td className="px-3 py-2 text-xs">
+                          {job.expires_at ? formatDateTime(job.expires_at) : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-xs">
+                          {job.download_url ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadExport(job)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                            >
+                              <Download size={13} />
+                              Download
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">Unavailable</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
         {utilization ? (
           <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

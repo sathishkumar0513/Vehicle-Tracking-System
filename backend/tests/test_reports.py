@@ -7,6 +7,7 @@ import io
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import psycopg
 
@@ -340,3 +341,83 @@ async def test_geofence_report_export_filters_by_vehicle(client, platform_admin)
     assert all(row["vehicle_id"] == vehicle_a["id"] for row in rows)
     assert all(row["registration_number"] == "KA03EX3001" for row in rows)
     assert alert_b1 not in {row["alert_id"] for row in rows}
+
+
+async def test_recent_exports_list_expiry_and_cleanup(client, platform_admin):
+    from app.workers import report_worker
+
+    await create_company_with_admin(
+        client, platform_admin["access_token"], name="Export History A", admin_email="exphist-a@co.in"
+    )
+    headers_a = bearer((await login_ok(client, "exphist-a@co.in"))["access_token"])
+    await create_company_with_admin(
+        client, platform_admin["access_token"], name="Export History B", admin_email="exphist-b@co.in"
+    )
+    headers_b = bearer((await login_ok(client, "exphist-b@co.in"))["access_token"])
+
+    today = date.today().isoformat()
+    payload = {
+        "report_type": "geofence",
+        "format": "csv",
+        "start_date": today,
+        "end_date": today,
+    }
+    export_a = await client.post("/api/v1/reports/export", json=payload, headers=headers_a)
+    assert export_a.status_code == 201, export_a.text
+    job_a = export_a.json()
+    export_b = await client.post("/api/v1/reports/export", json=payload, headers=headers_b)
+    assert export_b.status_code == 201, export_b.text
+    job_b = export_b.json()
+
+    def export_row(export_id: str) -> tuple | None:
+        with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+            return conn.execute(
+                "SELECT file_path, expires_at FROM report_exports WHERE id = %s",
+                (uuid.UUID(export_id),),
+            ).fetchone()
+
+    path_a, _ = export_row(job_a["id"])
+    path_b, _ = export_row(job_b["id"])
+    assert path_a and Path(path_a).exists()
+    assert path_b and Path(path_b).exists()
+
+    listed_a = await client.get("/api/v1/reports/exports", headers=headers_a)
+    assert listed_a.status_code == 200, listed_a.text
+    assert [row["id"] for row in listed_a.json()] == [job_a["id"]]
+    assert listed_a.json()[0]["download_url"]
+    listed_b = await client.get("/api/v1/reports/exports", headers=headers_b)
+    assert [row["id"] for row in listed_b.json()] == [job_b["id"]]
+    foreign_download = await client.get(job_a["download_url"], headers=headers_b)
+    assert foreign_download.status_code == 404
+
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute(
+            "UPDATE report_exports SET expires_at = now() - interval '1 hour' WHERE id = %s",
+            (uuid.UUID(job_a["id"]),),
+        )
+
+    expired_list = await client.get("/api/v1/reports/exports", headers=headers_a)
+    assert expired_list.status_code == 200
+    assert expired_list.json()[0]["download_url"] is None
+    expired_download = await client.get(f"/api/v1/reports/exports/{job_a['id']}/download", headers=headers_a)
+    assert expired_download.status_code == 404
+    assert expired_download.json()["error"]["code"] == "not_found"
+
+    cleanup = await report_worker._cleanup_exports()
+    assert cleanup["files_removed"] == 1
+    assert not Path(path_a).exists()
+    row_a = export_row(job_a["id"])
+    assert row_a is not None
+    assert row_a[0] is None
+
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute(
+            "UPDATE report_exports SET created_at = now() - interval '8 days', "
+            "expires_at = now() - interval '8 days' WHERE id = %s",
+            (uuid.UUID(job_b["id"]),),
+        )
+    cleanup_old = await report_worker._cleanup_exports()
+    assert cleanup_old["files_removed"] == 1
+    assert cleanup_old["rows_deleted"] == 1
+    assert not Path(path_b).exists()
+    assert export_row(job_b["id"]) is None

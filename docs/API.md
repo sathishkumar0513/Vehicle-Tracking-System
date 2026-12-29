@@ -475,11 +475,13 @@ Alert behaviour implemented now:
 | GET | `/reports/device-health` | Device health report. |
 | GET | `/reports/fleet-utilization` | Fleet utilization report. |
 | POST | `/reports/export` | Create CSV/JSON export (`report_type`, `format`, filters). |
+| GET | `/reports/exports` | List recent exports for the tenant (`limit`, default 20). Expired exports have no download link. |
 | GET | `/reports/exports/{id}` | Export status and scoped download link. |
+| GET | `/reports/exports/{id}/download` | Download the export file while it has not expired. |
 | GET/POST/PATCH/DELETE | `/reports/schedules` | Scheduled reports. |
 
 All report queries are tenant-scoped and date-bounded. Export files expire after one day.
-Download checks tenant ownership.
+Download checks tenant ownership and expiry. The report worker removes expired files and deletes export rows older than `REPORT_EXPORT_RETENTION_DAYS` (default 7).
 Export `report_type` values: `daily`, `trips`, `distance`, `idle`, `overspeed`, `geofence`,
 `offline-vehicles`, `device-health`, `fleet-utilization`. `format` is `csv` or `json`.
 Filters are `start_date`, `end_date`, `vehicle_id` and `geofence_id` (geofence report only).

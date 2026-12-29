@@ -9,7 +9,7 @@ import {
   deleteGeofence,
   downloadReportExport,
   fetchGeofenceEvents,
-  fetchGeofences,
+  fetchAllGeofences,
   fetchVehicles,
   updateGeofence,
 } from "@/services/api";
@@ -81,8 +81,8 @@ export function GeofencesPage() {
     setLoading(true);
     setError(null);
     try {
-      const page = await fetchGeofences();
-      setItems(page.items);
+      const all = await fetchAllGeofences();
+      setItems(all);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not load geofences.");
     } finally {

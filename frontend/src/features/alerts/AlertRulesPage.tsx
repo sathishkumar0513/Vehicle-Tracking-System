@@ -21,7 +21,7 @@ import {
   deleteAlertRule,
   fetchActiveVehicles,
   fetchAlertRules,
-  fetchGeofences,
+  fetchAllGeofences,
   updateAlertRule,
 } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
@@ -157,10 +157,10 @@ export function AlertRulesPage() {
       return;
     }
     let cancelled = false;
-    fetchGeofences()
-      .then((result) => {
+    fetchAllGeofences()
+      .then((items) => {
         if (!cancelled) {
-          setGeofences(result.items);
+          setGeofences(items);
         }
       })
       .catch(() => {

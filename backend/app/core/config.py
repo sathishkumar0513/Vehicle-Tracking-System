@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     login_rate_limit_per_minute: int = 30
 
     positions_retention_days: int = 365
+    report_export_retention_days: int = 7
 
 
 @lru_cache

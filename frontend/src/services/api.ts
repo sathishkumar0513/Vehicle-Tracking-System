@@ -611,6 +611,10 @@ export function createReportExport(payload: ReportExportCreatePayload): Promise<
   return apiRequest<ReportExportRead>("/reports/export", { method: "POST", body: payload });
 }
 
+export function fetchReportExports(limit = 20): Promise<ReportExportRead[]> {
+  return apiRequest<ReportExportRead[]>(`/reports/exports?limit=${limit}`);
+}
+
 export async function downloadReportExport(exportId: string, filename: string): Promise<void> {
   const token = getAccessToken();
   const response = await fetch(`${API_BASE}/reports/exports/${exportId}/download`, {
@@ -651,8 +655,36 @@ export interface GeofenceEventsListParams {
   pageSize?: number;
 }
 
-export function fetchGeofences(): Promise<Page<GeofenceRead>> {
-  return apiRequest<Page<GeofenceRead>>("/geofences");
+export interface GeofenceListParams {
+  vehicleId?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchGeofences({
+  vehicleId,
+  page = 1,
+  pageSize = 25,
+}: GeofenceListParams = {}): Promise<Page<GeofenceRead>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (vehicleId) {
+    params.set("vehicle_id", vehicleId);
+  }
+  return apiRequest<Page<GeofenceRead>>(`/geofences?${params.toString()}`);
+}
+
+export async function fetchAllGeofences(): Promise<GeofenceRead[]> {
+  const items: GeofenceRead[] = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const result = await fetchGeofences({ page, pageSize: 100 });
+    items.push(...result.items);
+    if (items.length >= result.total || result.items.length < 100) {
+      break;
+    }
+  }
+  return items;
 }
 
 export function fetchGeofenceEvents({

@@ -77,11 +77,9 @@ async def _run_due() -> int:
                     else:
                         content = report_export_service.render_csv(rows_data)
                         ext = "csv"
-                    from pathlib import Path
-
-                    export_dir = Path("exports") / str(tenant_id)
-                    export_dir.mkdir(parents=True, exist_ok=True)
-                    file_path = export_dir / f"{export.id}.{ext}"
+                    file_path = report_export_service.export_file_path(
+                        tenant_id, export.id, ext
+                    )
                     file_path.write_text(content, encoding="utf-8")
                     export.file_path = str(file_path)
                     export.status = "completed"
@@ -103,6 +101,42 @@ async def _run_due() -> int:
     return ran
 
 
+async def _cleanup_exports() -> dict[str, int]:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    retention_days = max(1, getattr(settings, "report_export_retention_days", 7))
+    row_cutoff = now - timedelta(days=retention_days)
+    factory = get_session_factory()
+    async with factory() as lookup:
+        rows = await lookup.execute(
+            text(
+                "SELECT tenant_id FROM app_list_report_export_cleanup_tenants("
+                ":expired_before, :created_before)"
+            ),
+            {"expired_before": now, "created_before": row_cutoff},
+        )
+        tenant_ids = [row[0] for row in rows.all()]
+
+    totals = {"files_removed": 0, "rows_deleted": 0}
+    for tenant_id in tenant_ids:
+        async with factory() as session:
+            try:
+                await apply_db_context(session, tenant_id=tenant_id)
+                result = await report_export_service.cleanup_exports(
+                    session,
+                    tenant_id=tenant_id,
+                    now=now,
+                    retention_days=retention_days,
+                )
+                await session.commit()
+                totals["files_removed"] += result["files_removed"]
+                totals["rows_deleted"] += result["rows_deleted"]
+            except Exception:
+                await session.rollback()
+                logger.exception("Export cleanup failed for tenant %s", tenant_id)
+    return totals
+
+
 async def main() -> None:
     settings = get_settings()
     interval = max(1, getattr(settings, "report_scan_seconds", 60))
@@ -121,6 +155,13 @@ async def main() -> None:
                 ran = await _run_due()
                 if ran:
                     logger.info("Report worker ran %s schedule(s).", ran)
+                cleaned = await _cleanup_exports()
+                if cleaned["files_removed"] or cleaned["rows_deleted"]:
+                    logger.info(
+                        "Export cleanup removed %s file(s) and %s row(s).",
+                        cleaned["files_removed"],
+                        cleaned["rows_deleted"],
+                    )
             except Exception:
                 logger.exception("Report scan failed.")
             try:
@@ -134,5 +175,3 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
-PY
-echo done
