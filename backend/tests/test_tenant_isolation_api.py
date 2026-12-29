@@ -458,3 +458,209 @@ async def test_auth_me_is_tenant_scoped(client, platform_admin):
     assert [m["company_id"] for m in me_b.json()["memberships"]] == [
         _company_b["id"]
     ]
+
+
+async def test_vehicle_api_is_tenant_scoped(client, platform_admin):
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    created = await client.post(
+        "/api/v1/vehicles",
+        json={"registration_number": "KA01TS0001", "category": "bus"},
+        headers=headers_a,
+    )
+    assert created.status_code == 201, created.text
+    vehicle_id = created.json()["id"]
+
+    listed = await client.get("/api/v1/vehicles", headers=headers_b)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
+    assert listed.json()["items"] == []
+
+    assert (await client.get(f"/api/v1/vehicles/{vehicle_id}", headers=headers_b)).status_code == 404
+    assert (
+        await client.patch(
+            f"/api/v1/vehicles/{vehicle_id}",
+            json={"manufacturer": "Other"},
+            headers=headers_b,
+        )
+    ).status_code == 404
+    assert (await client.delete(f"/api/v1/vehicles/{vehicle_id}", headers=headers_b)).status_code == 404
+
+    assert (await client.get(f"/api/v1/vehicles/{vehicle_id}", headers=headers_a)).status_code == 200
+
+
+async def test_device_api_is_tenant_scoped(client, platform_admin):
+    from tests.helpers import register_device
+
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    vehicle_a = await client.post(
+        "/api/v1/vehicles",
+        json={"registration_number": "KA01DV0001", "category": "bus"},
+        headers=headers_a,
+    )
+    assert vehicle_a.status_code == 201, vehicle_a.text
+    vehicle_a_id = vehicle_a.json()["id"]
+
+    device = await register_device(client, session_a["access_token"], imei="999000111222333")
+    device_id = device["id"]
+
+    listed = await client.get("/api/v1/devices", headers=headers_b)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
+    assert listed.json()["items"] == []
+
+    assert (await client.get(f"/api/v1/devices/{device_id}", headers=headers_b)).status_code == 404
+    assert (
+        await client.patch(
+            f"/api/v1/devices/{device_id}",
+            json={"manufacturer": "Other"},
+            headers=headers_b,
+        )
+    ).status_code == 404
+    assert (await client.get(f"/api/v1/devices/{device_id}/assignments", headers=headers_b)).status_code == 404
+    assert (await client.get(f"/api/v1/devices/{device_id}/health", headers=headers_b)).status_code == 404
+
+    # Assign in tenant A, then tenant B cannot assign or unassign it.
+    assigned = await client.post(
+        f"/api/v1/devices/{device_id}/assign",
+        json={"vehicle_id": vehicle_a_id},
+        headers=headers_a,
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    vehicle_b = await client.post(
+        "/api/v1/vehicles",
+        json={"registration_number": "KA01DV0002", "category": "bus"},
+        headers=headers_b,
+    )
+    assert vehicle_b.status_code == 201, vehicle_b.text
+
+    assert (
+        await client.post(
+            f"/api/v1/devices/{device_id}/assign",
+            json={"vehicle_id": vehicle_b.json()["id"]},
+            headers=headers_b,
+        )
+    ).status_code == 404
+    assert (await client.post(f"/api/v1/devices/{device_id}/unassign", headers=headers_b)).status_code == 404
+
+    unassigned = await client.post(f"/api/v1/devices/{device_id}/unassign", headers=headers_a)
+    assert unassigned.status_code == 204, unassigned.text
+
+
+async def test_alert_api_is_tenant_scoped(client, platform_admin):
+    import uuid
+
+    import psycopg
+
+    from tests.db_utils import owner_dsn
+    from tests.helpers import create_vehicle
+
+    company_a, company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    vehicle_a = await create_vehicle(
+        client, session_a["access_token"], registration_number="KA01AL0001"
+    )
+    alert_id = uuid.uuid4()
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO alerts (id, tenant_id, vehicle_id, alert_type, severity, status, occurred_at, message) "
+            "VALUES (%s, %s, %s, 'overspeed', 'medium', 'open', now(), 'Speeding')",
+            (alert_id, uuid.UUID(company_a["id"]), uuid.UUID(vehicle_a["id"])),
+        )
+
+    listed = await client.get("/api/v1/alerts", headers=headers_b)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
+    assert listed.json()["items"] == []
+
+    assert (await client.get(f"/api/v1/alerts/{alert_id}", headers=headers_b)).status_code == 404
+    assert (await client.get(f"/api/v1/alerts/{alert_id}/notifications", headers=headers_b)).status_code == 404
+    assert (await client.post(f"/api/v1/alerts/{alert_id}/acknowledge", headers=headers_b)).status_code == 404
+    assert (await client.post(f"/api/v1/alerts/{alert_id}/resolve", headers=headers_b)).status_code == 404
+
+    assert (await client.get(f"/api/v1/alerts/{alert_id}", headers=headers_a)).status_code == 200
+
+
+async def test_user_api_is_tenant_scoped(client, platform_admin):
+    company_a, company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    invited = await client.post(
+        "/api/v1/users/invite",
+        json={"email": "tenant-user-a@co.in", "full_name": "Tenant User A", "role": "viewer", "password": "StrongPass123!"},
+        headers=headers_a,
+    )
+    assert invited.status_code == 201, invited.text
+    user_id = invited.json()["user_id"]
+
+    assert (await client.patch(f"/api/v1/users/{user_id}", json={"full_name": "Renamed"}, headers=headers_b)).status_code == 404
+    assert (await client.delete(f"/api/v1/users/{user_id}", headers=headers_b)).status_code == 404
+
+    removed = await client.delete(f"/api/v1/users/{user_id}", headers=headers_a)
+    assert removed.status_code == 204, removed.text
+
+
+async def test_trip_and_tracking_api_is_tenant_scoped(client, platform_admin):
+    import uuid
+
+    import psycopg
+
+    from datetime import datetime, timezone
+    from tests.db_utils import owner_dsn
+    from tests.helpers import create_vehicle, register_device
+
+    company_a, company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    vehicle_a = await create_vehicle(
+        client, session_a["access_token"], registration_number="KA01TR0001"
+    )
+    device_a = await register_device(client, session_a["access_token"], imei="888000111222333")
+
+    trip_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO trips (id, tenant_id, vehicle_id, device_id, status, start_time, distance_km) "
+            "VALUES (%s, %s, %s, %s, 'completed', %s, 1.5)",
+            (trip_id, uuid.UUID(company_a["id"]), uuid.UUID(vehicle_a["id"]), uuid.UUID(device_a["id"]), now),
+        )
+
+    listed = await client.get("/api/v1/trips", headers=headers_b)
+    assert listed.status_code == 200
+    assert listed.json()["items"] == []
+
+    assert (await client.get(f"/api/v1/trips/{trip_id}", headers=headers_b)).status_code == 404
+    tracking_trips = await client.get("/api/v1/tracking/trips", params={"vehicle_id": vehicle_a["id"]}, headers=headers_b)
+    assert tracking_trips.status_code == 404
+
+    current = await client.get("/api/v1/tracking/current", headers=headers_b)
+    assert current.status_code == 200
+    assert current.json() == []
+
+    positions = await client.get(
+        "/api/v1/tracking/positions",
+        params={"vehicle_id": vehicle_a["id"], "from": now.isoformat(), "to": now.isoformat()},
+        headers=headers_b,
+    )
+    assert positions.status_code == 404
