@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import io
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -109,22 +108,6 @@ async def generate_rows(
     raise ValueError(f"unknown report_type: {report_type}")
 
 
-def render_csv(rows: list[dict[str, Any]]) -> str:
-    if not rows:
-        return ""
-    fieldnames = list(rows[0].keys())
-    buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
-    writer.writeheader()
-    for row in rows:
-        writer.writerow({key: ("" if value is None else value) for key, value in row.items()})
-    return buffer.getvalue()
-
-
-def render_json(rows: list[dict[str, Any]]) -> str:
-    return json.dumps(rows, default=str, indent=2)
-
-
 def export_file_path(tenant_id: uuid.UUID, export_id: uuid.UUID, fmt: str) -> Path:
     tenant_dir = EXPORT_DIR / str(tenant_id)
     tenant_dir.mkdir(parents=True, exist_ok=True)
@@ -198,14 +181,24 @@ async def generate_export(session: AsyncSession, export: ReportExport) -> Report
         rows = await generate_rows(
             session, tenant_id=tenant_id, report_type=export.report_type, parameters=export.parameters or {}
         )
+        max_rows = get_settings().report_export_max_rows
+        if len(rows) > max_rows:
+            raise ValueError(f"export exceeds {max_rows} rows")
         if export.format == "json":
-            content = render_json(rows)
             ext = "json"
         else:
-            content = render_csv(rows)
             ext = "csv"
         file_path = export_file_path(tenant_id, export.id, ext)
-        file_path.write_text(content, encoding="utf-8")
+        if export.format == "json":
+            with file_path.open("w", encoding="utf-8") as output:
+                json.dump(rows, output, default=str, indent=2)
+        else:
+            with file_path.open("w", newline="", encoding="utf-8") as output:
+                if rows:
+                    writer = csv.DictWriter(output, fieldnames=list(rows[0].keys()))
+                    writer.writeheader()
+                    for row in rows:
+                        writer.writerow({key: ("" if value is None else value) for key, value in row.items()})
         now = datetime.now(timezone.utc)
         export.file_path = str(file_path)
         export.status = "completed"
