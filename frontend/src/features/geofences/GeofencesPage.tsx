@@ -1,28 +1,24 @@
 import { useEffect, useState } from "react";
-import { Download, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { Pagination } from "@/components/Pagination";
 import {
   createGeofence,
-  createReportExport,
   deleteGeofence,
-  downloadReportExport,
   fetchGeofenceEvents,
   fetchAllGeofences,
-  fetchAllVehicles,
   updateGeofence,
 } from "@/services/api";
 import type { GeofenceCreatePayload } from "@/services/api";
-import { useAuthStore } from "@/stores/auth";
-import type { AlertRead, GeofenceRead, Page, Vehicle } from "@/types/api";
+import type { AlertRead, GeofenceRead, Page } from "@/types/api";
 import {
   alertStatusClass,
   alertStatusLabel,
   alertTypeLabel,
   vehicleLabel,
 } from "@/features/alerts/presentation";
-import { formatDateTime, todayIso, weekAgoIso } from "@/utils/format";
+import { formatDateTime } from "@/utils/format";
 
 const INPUT_CLASS = "rounded-lg border border-slate-300 px-3 py-2 text-sm";
 const EVENTS_PAGE_SIZE = 10;
@@ -39,12 +35,7 @@ function parsePolygon(text: string): number[][] {
 }
 
 export function GeofencesPage() {
-  const permissions = useAuthStore((state) => state.permissions);
-  const canExport = permissions.includes("reports.export") && permissions.includes("reports.read");
-  const canReadVehicles = permissions.includes("vehicles.read");
-
   const [items, setItems] = useState<GeofenceRead[]>([]);
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,14 +44,6 @@ export function GeofencesPage() {
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [eventsStatus, setEventsStatus] = useState("");
   const [eventsPage, setEventsPage] = useState(1);
-  const [exportStartDate, setExportStartDate] = useState(weekAgoIso);
-  const [exportEndDate, setExportEndDate] = useState(todayIso);
-  const [exportGeofenceId, setExportGeofenceId] = useState("");
-  const [exportVehicleId, setExportVehicleId] = useState("");
-  const [exportFormat, setExportFormat] = useState<"csv" | "json">("csv");
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
-
   const [shapeType, setShapeType] = useState<"circle" | "polygon">("circle");
   const [name, setName] = useState("");
   const [latitude, setLatitude] = useState("12.9716");
@@ -94,21 +77,6 @@ export function GeofencesPage() {
     void load();
   }, []);
 
-  useEffect(() => {
-    if (!canExport || !canReadVehicles) return;
-    let cancelled = false;
-    fetchAllVehicles()
-      .then((all) => {
-        if (!cancelled) setVehicles(all);
-      })
-      .catch(() => {
-        if (!cancelled) setExportError("Could not load vehicles.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [canExport, canReadVehicles]);
-
   const loadEvents = async () => {
     setEventsLoading(true);
     setEventsError(null);
@@ -129,30 +97,6 @@ export function GeofencesPage() {
   useEffect(() => {
     void loadEvents();
   }, [eventsStatus, eventsPage]);
-
-  const handleExportEvents = async () => {
-    setExporting(true);
-    setExportError(null);
-    try {
-      const exportJob = await createReportExport({
-        report_type: "geofence",
-        format: exportFormat,
-        start_date: exportStartDate,
-        end_date: exportEndDate,
-        geofence_id: exportGeofenceId || undefined,
-        vehicle_id: exportVehicleId || undefined,
-      });
-      if (exportJob.status === "failed") {
-        setExportError(exportJob.error || "Could not export geofence events.");
-      } else if (exportJob.download_url) {
-        await downloadReportExport(exportJob.id, `geofence.${exportJob.format}`);
-      }
-    } catch (caught) {
-      setExportError(caught instanceof Error ? caught.message : "Could not export geofence events.");
-    } finally {
-      setExporting(false);
-    }
-  };
 
   const handleCreate = async () => {
     setError(null);
@@ -399,81 +343,6 @@ export function GeofencesPage() {
             </div>
           </div>
           {eventsError ? <p className="mt-2 text-xs text-rose-700">{eventsError}</p> : null}
-          {canExport ? (
-            <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
-              <label className="text-xs font-medium text-slate-700">
-                Start date
-                <input
-                  type="date"
-                  value={exportStartDate}
-                  onChange={(e) => setExportStartDate(e.target.value)}
-                  className={`${INPUT_CLASS} mt-1 block`}
-                />
-              </label>
-              <label className="text-xs font-medium text-slate-700">
-                End date
-                <input
-                  type="date"
-                  value={exportEndDate}
-                  onChange={(e) => setExportEndDate(e.target.value)}
-                  className={`${INPUT_CLASS} mt-1 block`}
-                />
-              </label>
-              <label className="text-xs font-medium text-slate-700">
-                Geofence
-                <select
-                  value={exportGeofenceId}
-                  onChange={(e) => setExportGeofenceId(e.target.value)}
-                  className={`${INPUT_CLASS} mt-1 block`}
-                >
-                  <option value="">All geofences</option>
-                  {items.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {canReadVehicles ? (
-                <label className="text-xs font-medium text-slate-700">
-                  Vehicle
-                  <select
-                    value={exportVehicleId}
-                    onChange={(e) => setExportVehicleId(e.target.value)}
-                    className={`${INPUT_CLASS} mt-1 block`}
-                  >
-                    <option value="">All vehicles</option>
-                    {vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.registration_number}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              <label className="text-xs font-medium text-slate-700">
-                Format
-                <select
-                  value={exportFormat}
-                  onChange={(e) => setExportFormat(e.target.value as "csv" | "json")}
-                  className={`${INPUT_CLASS} mt-1 block`}
-                >
-                  <option value="csv">CSV</option>
-                  <option value="json">JSON</option>
-                </select>
-              </label>
-              <button
-                type="button"
-                onClick={() => void handleExportEvents()}
-                disabled={exporting}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Download size={14} />
-                {exporting ? "Exporting..." : "Export"}
-              </button>
-            </div>
-          ) : null}
-          {canExport && exportError ? <p className="mt-2 text-xs text-rose-700">{exportError}</p> : null}
           <div className="mt-3 overflow-x-auto">
             <table className="min-w-full text-sm">
               <thead>
