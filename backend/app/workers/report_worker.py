@@ -81,42 +81,6 @@ async def _run_due() -> int:
     return ran
 
 
-async def _cleanup_exports() -> dict[str, int]:
-    settings = get_settings()
-    now = datetime.now(timezone.utc)
-    retention_days = max(1, settings.report_export_retention_days)
-    row_cutoff = now - timedelta(days=retention_days)
-    factory = get_session_factory()
-    async with factory() as lookup:
-        rows = await lookup.execute(
-            text(
-                "SELECT tenant_id FROM app_list_report_export_cleanup_tenants("
-                ":expired_before, :created_before)"
-            ),
-            {"expired_before": now, "created_before": row_cutoff},
-        )
-        tenant_ids = [row[0] for row in rows.all()]
-
-    totals = {"files_removed": 0, "rows_deleted": 0}
-    for tenant_id in tenant_ids:
-        async with factory() as session:
-            try:
-                await apply_db_context(session, tenant_id=tenant_id)
-                result = await report_export_service.cleanup_exports(
-                    session,
-                    tenant_id=tenant_id,
-                    now=now,
-                    retention_days=retention_days,
-                )
-                await session.commit()
-                totals["files_removed"] += result["files_removed"]
-                totals["rows_deleted"] += result["rows_deleted"]
-            except Exception:
-                await session.rollback()
-                logger.exception("Export cleanup failed for tenant %s", tenant_id)
-    return totals
-
-
 async def main() -> None:
     settings = get_settings()
     interval = max(1, settings.report_scan_seconds)
@@ -135,13 +99,6 @@ async def main() -> None:
                 ran = await _run_due()
                 if ran:
                     logger.info("Report worker ran %s schedule(s).", ran)
-                cleaned = await _cleanup_exports()
-                if cleaned["files_removed"] or cleaned["rows_deleted"]:
-                    logger.info(
-                        "Export cleanup removed %s file(s) and %s row(s).",
-                        cleaned["files_removed"],
-                        cleaned["rows_deleted"],
-                    )
             except Exception:
                 logger.exception("Report scan failed.")
             try:

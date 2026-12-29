@@ -188,6 +188,7 @@ async def create_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
+    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     parameters: dict = {}
     if payload.start_date is not None:
         parameters["start_date"] = payload.start_date.isoformat()
@@ -224,6 +225,7 @@ async def list_report_exports(
     session: AsyncSession = Depends(get_db),
 ) -> list[ReportExportRead]:
     tenant_id = ensure_tenant(principal)
+    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     rows = (
         await session.scalars(
             select(ReportExport)
@@ -243,6 +245,7 @@ async def get_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
+    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     export = await session.get(ReportExport, export_id)
     if export is None or export.tenant_id != tenant_id:
         from app.core.errors import api_error
@@ -258,6 +261,7 @@ async def retry_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
+    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     export = await session.get(ReportExport, export_id)
     if export is None or export.tenant_id != tenant_id:
         from app.core.errors import api_error
@@ -291,6 +295,7 @@ async def download_report_export(
     session: AsyncSession = Depends(get_db),
 ):
     tenant_id = ensure_tenant(principal)
+    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     export = await session.get(ReportExport, export_id)
     if export is None or export.tenant_id != tenant_id or export.status != "completed" or not export.file_path:
         from app.core.errors import api_error

@@ -357,8 +357,6 @@ async def test_geofence_report_export_filters_by_vehicle(client, platform_admin)
 
 
 async def test_recent_exports_list_expiry_and_cleanup(client, platform_admin):
-    from app.workers import report_worker
-
     await create_company_with_admin(
         client, platform_admin["access_token"], name="Export History A", admin_email="exphist-a@co.in"
     )
@@ -416,8 +414,6 @@ async def test_recent_exports_list_expiry_and_cleanup(client, platform_admin):
     assert expired_download.status_code == 404
     assert expired_download.json()["error"]["code"] == "not_found"
 
-    cleanup = await report_worker._cleanup_exports()
-    assert cleanup["files_removed"] == 1
     assert not Path(path_a).exists()
     row_a = export_row(job_a["id"])
     assert row_a is not None
@@ -429,9 +425,7 @@ async def test_recent_exports_list_expiry_and_cleanup(client, platform_admin):
             "expires_at = now() - interval '8 days' WHERE id = %s",
             (uuid.UUID(job_b["id"]),),
         )
-    cleanup_old = await report_worker._cleanup_exports()
-    assert cleanup_old["files_removed"] == 1
-    assert cleanup_old["rows_deleted"] == 1
+    await client.get("/api/v1/reports/exports", headers=headers_b)
     assert not Path(path_b).exists()
     assert export_row(job_b["id"]) is None
 

@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -146,42 +146,46 @@ def _remove_export_file(file_path: str | None) -> bool:
     return True
 
 
-async def cleanup_exports(
+async def cleanup_expired_exports(
     session: AsyncSession,
     *,
     tenant_id: uuid.UUID,
-    now: datetime | None = None,
-    retention_days: int | None = None,
 ) -> dict[str, int]:
-    """Remove expired export files and delete export rows older than retention."""
-    now = now or datetime.now(timezone.utc)
-    if retention_days is None:
-        retention_days = get_settings().report_export_retention_days
+    """Remove expired export files on demand and delete very old export rows."""
+    now = datetime.now(timezone.utc)
+    retention_days = max(1, get_settings().report_export_retention_days)
     row_cutoff = now - timedelta(days=retention_days)
-    stmt = select(ReportExport).where(
-        ReportExport.tenant_id == tenant_id,
-        or_(
-            (
-                ReportExport.file_path.is_not(None)
-                & ReportExport.expires_at.is_not(None)
-                & (ReportExport.expires_at <= now)
-            ),
-            ReportExport.created_at < row_cutoff,
-        ),
-    )
-    exports = (await session.scalars(stmt)).all()
+    exports = (
+        await session.scalars(
+            select(ReportExport).where(
+                ReportExport.tenant_id == tenant_id,
+                or_(
+                    (
+                        ReportExport.file_path.is_not(None)
+                        & ReportExport.expires_at.is_not(None)
+                        & (ReportExport.expires_at <= now)
+                    ),
+                    ReportExport.created_at < row_cutoff,
+                ),
+            )
+        )
+    ).all()
     files_removed = 0
-    rows_deleted = 0
     for export in exports:
         if _remove_export_file(export.file_path):
             files_removed += 1
-        if export.created_at < row_cutoff:
-            await session.delete(export)
-            rows_deleted += 1
-        elif export.file_path is not None:
+        if export.created_at >= row_cutoff and export.file_path is not None:
             export.file_path = None
     await session.flush()
-    return {"files_removed": files_removed, "rows_deleted": rows_deleted}
+
+    deleted = await session.execute(
+        delete(ReportExport).where(
+            ReportExport.tenant_id == tenant_id,
+            ReportExport.created_at < row_cutoff,
+        )
+    )
+    await session.flush()
+    return {"files_removed": files_removed, "rows_deleted": deleted.rowcount or 0}
 
 
 async def run_export(export_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
