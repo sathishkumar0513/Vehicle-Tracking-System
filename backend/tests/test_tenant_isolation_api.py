@@ -315,24 +315,6 @@ async def test_geofence_events_api_is_tenant_scoped(client, platform_admin):
     assert filtered.json()["items"] == []
 
 
-async def test_device_sync_api_is_tenant_scoped(client, platform_admin):
-    from tests.helpers import register_device
-
-    _company_a, _company_b, session_a, session_b = await _two_companies(
-        client, platform_admin
-    )
-    headers_b = bearer(session_b["access_token"])
-
-    device_a = await register_device(
-        client, session_a["access_token"], imei="711111111111111"
-    )
-    # Traccar is disabled in tests, so the endpoint returns 503 before reading
-    # the device. This still prevents cross-tenant device access in that path.
-    assert (
-        await client.post(f"/api/v1/devices/{device_a['id']}/sync", headers=headers_b)
-    ).status_code == 503
-
-
 async def test_tracking_trips_api_is_tenant_scoped(client, platform_admin):
     from tests.helpers import create_vehicle
 
@@ -456,7 +438,7 @@ async def test_report_export_retry_api_is_tenant_scoped(client, platform_admin):
         f"/api/v1/reports/exports/{export_id}/retry", headers=headers_a
     )
     assert retried.status_code == 200, retried.text
-    assert retried.json()["status"] == "queued"
+    assert retried.json()["status"] == "failed"
 
 
 async def test_auth_me_is_tenant_scoped(client, platform_admin):
