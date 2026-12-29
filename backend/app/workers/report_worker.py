@@ -81,23 +81,26 @@ async def _run_due() -> int:
 
 
 
-async def _all_export_tenant_ids() -> list[uuid.UUID]:
-    settings = get_settings()
-    owner_url = settings.database_url_migrations.replace(
-        "postgresql+psycopg://", "postgresql+asyncpg://", 1
-    )
-    engine = create_async_engine(owner_url, pool_pre_ping=True)
+async def _all_export_tenant_ids(engine=None) -> list[uuid.UUID]:
+    owns_engine = engine is None
+    if owns_engine:
+        settings = get_settings()
+        owner_url = settings.database_url_migrations.replace(
+            "postgresql+psycopg://", "postgresql+asyncpg://", 1
+        )
+        engine = create_async_engine(owner_url, pool_pre_ping=True)
     try:
         async with engine.connect() as connection:
             rows = await connection.execute(text("SELECT DISTINCT tenant_id FROM report_exports"))
             return [row[0] for row in rows.all()]
     finally:
-        await engine.dispose()
+        if owns_engine:
+            await engine.dispose()
 
 
-async def _cleanup_all_exports() -> dict[str, int]:
+async def _cleanup_all_exports(engine=None) -> dict[str, int]:
     totals = {"files_removed": 0, "rows_deleted": 0}
-    for tenant_id in await _all_export_tenant_ids():
+    for tenant_id in await _all_export_tenant_ids(engine):
         async with get_session_factory()() as session:
             try:
                 await apply_db_context(session, tenant_id=tenant_id)
@@ -124,6 +127,11 @@ async def main() -> None:
             loop.add_signal_handler(sig, stop_event.set)
         except (NotImplementedError, RuntimeError):
             pass
+    settings = get_settings()
+    owner_url = settings.database_url_migrations.replace(
+        "postgresql+psycopg://", "postgresql+asyncpg://", 1
+    )
+    owner_engine = create_async_engine(owner_url, pool_pre_ping=True)
     logger.info("Report worker started; scan every %s s.", interval)
     try:
         while not stop_event.is_set():
@@ -131,7 +139,7 @@ async def main() -> None:
                 ran = await _run_due()
                 if ran:
                     logger.info("Report worker ran %s schedule(s).", ran)
-                cleaned = await _cleanup_all_exports()
+                cleaned = await _cleanup_all_exports(owner_engine)
                 if cleaned["files_removed"] or cleaned["rows_deleted"]:
                     logger.info(
                         "Export cleanup removed %s file(s) and %s row(s).",
@@ -145,6 +153,7 @@ async def main() -> None:
             except asyncio.TimeoutError:
                 pass
     finally:
+        await owner_engine.dispose()
         await dispose_engine()
         logger.info("Report worker stopped.")
 
