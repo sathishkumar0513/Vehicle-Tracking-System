@@ -66,9 +66,7 @@ async def _run_due() -> int:
                 )
                 session.add(export)
                 await session.flush()
-                await session.commit()
-
-                await report_export_service.run_export(export.id, tenant_id)
+                await report_export_service.generate_export(session, export)
 
                 schedule.last_run_at = now
                 schedule.next_run_at = _advance(now, schedule.frequency)

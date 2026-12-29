@@ -188,7 +188,6 @@ async def create_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
-    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     parameters: dict = {}
     if payload.start_date is not None:
         parameters["start_date"] = payload.start_date.isoformat()
@@ -209,12 +208,7 @@ async def create_report_export(
     )
     session.add(export)
     await session.flush()
-    await session.commit()
-
-    # Generate the file in this request so the caller gets the final status.
-    await report_export_service.run_export(export.id, tenant_id)
-    await apply_db_context(session, tenant_id=tenant_id, user_id=principal.user_id)
-    await session.refresh(export)
+    await report_export_service.generate_export(session, export)
     return _export_to_read(export)
 
 
@@ -245,7 +239,6 @@ async def get_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
-    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     export = await session.get(ReportExport, export_id)
     if export is None or export.tenant_id != tenant_id:
         from app.core.errors import api_error
@@ -261,7 +254,6 @@ async def retry_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
-    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     export = await session.get(ReportExport, export_id)
     if export is None or export.tenant_id != tenant_id:
         from app.core.errors import api_error
@@ -277,14 +269,10 @@ async def retry_report_export(
         report_export_service._remove_export_file(export.file_path)
     export.file_path = None
     export.error = None
-    # Keep the failed status until generation finishes.
     export.completed_at = None
     export.expires_at = None
-    await session.commit()
-
-    await report_export_service.run_export(export.id, tenant_id)
-    await apply_db_context(session, tenant_id=tenant_id, user_id=principal.user_id)
-    await session.refresh(export)
+    await session.flush()
+    await report_export_service.generate_export(session, export)
     return _export_to_read(export)
 
 
@@ -295,7 +283,6 @@ async def download_report_export(
     session: AsyncSession = Depends(get_db),
 ):
     tenant_id = ensure_tenant(principal)
-    await report_export_service.cleanup_expired_exports(session, tenant_id=tenant_id)
     export = await session.get(ReportExport, export_id)
     if export is None or export.tenant_id != tenant_id or export.status != "completed" or not export.file_path:
         from app.core.errors import api_error
