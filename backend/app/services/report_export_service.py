@@ -226,17 +226,24 @@ async def generate_export(session: AsyncSession, export: ReportExport) -> Report
             await session.rollback()
             async with get_session_factory() as new_session:
                 await apply_db_context(new_session, tenant_id=tenant_id)
-                replacement = ReportExport(
-                    id=original_export.id,
-                    tenant_id=original_export.tenant_id,
-                    requested_by=original_export.requested_by,
-                    report_type=original_export.report_type,
-                    format=original_export.format,
-                    parameters=original_export.parameters or {},
-                    status="failed",
-                    completed_at=now,
-                    error=f"Export failed: {exc}",
-                )
-                new_session.add(replacement)
+                existing = await new_session.get(ReportExport, original_export.id)
+                if existing is None:
+                    existing = ReportExport(
+                        id=original_export.id,
+                        tenant_id=original_export.tenant_id,
+                        requested_by=original_export.requested_by,
+                        report_type=original_export.report_type,
+                        format=original_export.format,
+                        parameters=original_export.parameters or {},
+                        status="failed",
+                        completed_at=now,
+                        error=f"Export failed: {exc}",
+                    )
+                    new_session.add(existing)
+                else:
+                    existing.status = "failed"
+                    existing.completed_at = now
+                    existing.error = f"Export failed: {exc}"
+                    existing.file_path = None
                 await new_session.commit()
-            return replacement
+            return existing
