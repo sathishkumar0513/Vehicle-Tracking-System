@@ -195,11 +195,10 @@ async def run_export(export_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
         async with factory() as session:
             await apply_db_context(session, tenant_id=tenant_id)
             export = await session.get(ReportExport, export_id)
-            if export is None or export.tenant_id != tenant_id or export.status != "queued":
+            if export is None or export.tenant_id != tenant_id:
                 await session.rollback()
                 return
 
-            export.status = "running"
             export.error = None
             await session.commit()
 

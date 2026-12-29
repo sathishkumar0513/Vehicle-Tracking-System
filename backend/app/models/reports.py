@@ -21,7 +21,7 @@ class ReportExport(Base):
     report_type: Mapped[str] = mapped_column(String(50), nullable=False)
     format: Mapped[str] = mapped_column(String(10), nullable=False, server_default="csv")
     parameters: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
-    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="queued")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="failed")
     file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default="now()")

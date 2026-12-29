@@ -205,7 +205,7 @@ async def create_report_export(
         report_type=payload.report_type,
         format=payload.format,
         parameters=parameters,
-        status="queued",
+        status="failed",
     )
     session.add(export)
     await session.flush()
@@ -277,7 +277,7 @@ async def retry_report_export(
         report_export_service._remove_export_file(export.file_path)
     export.file_path = None
     export.error = None
-    export.status = "queued"
+    # Keep the failed status until generation finishes.
     export.completed_at = None
     export.expires_at = None
     await session.commit()

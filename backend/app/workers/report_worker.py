@@ -62,7 +62,7 @@ async def _run_due() -> int:
                     report_type=schedule.report_type,
                     format=schedule.format,
                     parameters=parameters,
-                    status="queued",
+                    status="failed",
                 )
                 session.add(export)
                 await session.flush()
