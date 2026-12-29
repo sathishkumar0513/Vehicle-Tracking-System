@@ -948,3 +948,53 @@ async def test_geofence_list_can_load_all_for_selectors(client, platform_admin):
     assert all_geofences.status_code == 200
     assert all_geofences.json()["total"] == 30
     assert len(all_geofences.json()["items"]) == 30
+
+
+async def test_geofence_delete_lists_all_blocking_rule_names(client, platform_admin):
+    company, session = await _company(
+        client, platform_admin, email="geo-blocked-names@co.in", name="Geo Blocked Names"
+    )
+    token = session["access_token"]
+    headers = bearer(token)
+
+    geofence = await client.post(
+        "/api/v1/geofences",
+        json={
+            "name": "Shared Zone",
+            "shape_type": "circle",
+            "center_latitude": 12.97,
+            "center_longitude": 77.59,
+            "radius_m": 500,
+            "is_active": True,
+        },
+        headers=headers,
+    )
+    assert geofence.status_code == 201, geofence.text
+    geofence_id = geofence.json()["id"]
+
+    await _create_rule(
+        client,
+        headers,
+        name="Alpha rule",
+        alert_type="geofence_entry",
+        severity="high",
+        cooldown_seconds=0,
+        geofence_ids=[geofence_id],
+    )
+    await _create_rule(
+        client,
+        headers,
+        name="Beta rule",
+        alert_type="geofence_exit",
+        severity="medium",
+        cooldown_seconds=0,
+        geofence_ids=[geofence_id],
+    )
+
+    blocked = await client.delete(f"/api/v1/geofences/{geofence_id}", headers=headers)
+    assert blocked.status_code == 409, blocked.text
+    body = blocked.json()
+    assert body["error"]["code"] == "geofence_in_use"
+    assert body["error"]["details"]["rule_names"] == ["Alpha rule", "Beta rule"]
+    assert "Alpha rule" in body["error"]["message"]
+    assert "Beta rule" in body["error"]["message"]
