@@ -72,8 +72,7 @@ async def daily_movement(
         .group_by(func.date(Trip.start_time), Trip.vehicle_id, Vehicle.registration_number)
         .order_by(func.date(Trip.start_time).desc(), Vehicle.registration_number)
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     return [
         DailyMovementRow(
@@ -117,8 +116,7 @@ async def trips_report(
         .where(*conditions)
         .order_by(Trip.start_time.desc())
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     result: list[TripReportRow] = []
     for trip, registration_number in rows:
@@ -171,8 +169,7 @@ async def distance_report(
         .group_by(Trip.vehicle_id, Vehicle.registration_number)
         .order_by(Vehicle.registration_number)
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     return [
         DistanceRow(
@@ -216,8 +213,7 @@ async def idle_report(
         .group_by(Trip.vehicle_id, Vehicle.registration_number)
         .order_by(Vehicle.registration_number)
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     return [
         IdleRow(
@@ -255,8 +251,7 @@ async def overspeed_report(
         .where(*conditions)
         .order_by(Alert.occurred_at.desc())
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     result: list[OverspeedRow] = []
     for alert, registration_number in rows:
@@ -302,8 +297,7 @@ async def geofence_report(
         .where(*conditions)
         .order_by(Alert.occurred_at.desc(), Alert.id.desc())
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     result: list[GeofenceEventRow] = []
     for alert, registration_number in rows:
@@ -358,8 +352,7 @@ async def offline_vehicles_report(
         .where(Vehicle.tenant_id == tenant_id, Vehicle.deleted_at.is_(None))
         .order_by(Vehicle.registration_number)
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     result: list[OfflineVehicleRow] = []
     for vehicle, device in rows:
@@ -409,8 +402,7 @@ async def device_health_report(
         .where(*conditions)
         .order_by(GpsDevice.imei)
     )
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.limit(limit)
     rows = (await session.execute(stmt)).all()
     result: list[DeviceHealthRow] = []
     for health, device in rows:

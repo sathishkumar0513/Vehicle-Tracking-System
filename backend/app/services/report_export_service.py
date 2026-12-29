@@ -30,19 +30,6 @@ from app.services import report_service
 
 EXPORT_DIR = Path("exports")
 
-REPORT_TYPES = {
-    "daily": "daily_movement",
-    "trips": "trips_report",
-    "distance": "distance_report",
-    "idle": "idle_report",
-    "overspeed": "overspeed_report",
-    "geofence": "geofence_report",
-    "offline-vehicles": "offline_vehicles_report",
-    "device-health": "device_health_report",
-    "fleet-utilization": "fleet_utilization",
-}
-
-
 def _parse_date(value: Any) -> date | None:
     if value is None:
         return None
