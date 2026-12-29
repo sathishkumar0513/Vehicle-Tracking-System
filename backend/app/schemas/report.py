@@ -104,18 +104,6 @@ class FleetUtilizationRow(BaseModel):
     total_trips: int
     total_duration_seconds: int
 
-REPORT_TYPES = (
-    "daily",
-    "trips",
-    "distance",
-    "idle",
-    "overspeed",
-    "geofence",
-    "offline-vehicles",
-    "device-health",
-    "fleet-utilization",
-)
-
 ReportType = Literal[
     "daily",
     "trips",
