@@ -3,24 +3,33 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Principal, ensure_tenant, require_permission
 from app.core.db import get_db
+from app.models.reports import ReportExport, ReportSchedule
 from app.schemas.report import (
     DailyMovementRow,
     DeviceHealthRow,
     DistanceRow,
     FleetUtilizationRow,
+    GeofenceEventRow,
     IdleRow,
     OfflineVehicleRow,
     OverspeedRow,
+    ReportExportCreate,
+    ReportExportRead,
+    ReportScheduleCreate,
+    ReportScheduleRead,
+    ReportScheduleUpdate,
     TripReportRow,
 )
-from app.services import report_service
+from app.services import report_export_service, report_service
 
 router = APIRouter(tags=["reports"])
 
@@ -96,6 +105,26 @@ async def overspeed_report(
     )
 
 
+@router.get("/reports/geofence", response_model=list[GeofenceEventRow])
+async def geofence_report(
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    vehicle_id: uuid.UUID | None = Query(default=None),
+    geofence_id: uuid.UUID | None = Query(default=None),
+    principal: Principal = Depends(require_permission("reports.read")),
+    session: AsyncSession = Depends(get_db),
+) -> list[GeofenceEventRow]:
+    tenant_id = ensure_tenant(principal)
+    return await report_service.geofence_report(
+        session,
+        tenant_id=tenant_id,
+        start_date=start_date,
+        end_date=end_date,
+        vehicle_id=vehicle_id,
+        geofence_id=geofence_id,
+    )
+
+
 @router.get("/reports/offline-vehicles", response_model=list[OfflineVehicleRow])
 async def offline_vehicles_report(
     minutes: int = Query(default=30, ge=1, le=10080),
@@ -127,3 +156,211 @@ async def fleet_utilization_report(
     return await report_service.fleet_utilization(
         session, tenant_id=tenant_id, start_date=start_date, end_date=end_date
     )
+
+EXPORT_DIR = Path("exports")
+EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _export_to_read(export: ReportExport) -> ReportExportRead:
+    download_url = None
+    if export.status == "completed" and export.file_path:
+        download_url = f"/api/v1/reports/exports/{export.id}/download"
+    return ReportExportRead(
+        id=export.id,
+        report_type=export.report_type,
+        format=export.format,
+        status=export.status,
+        parameters=export.parameters or {},
+        created_at=export.created_at,
+        completed_at=export.completed_at,
+        expires_at=export.expires_at,
+        download_url=download_url,
+    )
+
+
+@router.post("/reports/export", response_model=ReportExportRead, status_code=201)
+async def create_report_export(
+    payload: ReportExportCreate,
+    principal: Principal = Depends(require_permission("reports.export")),
+    session: AsyncSession = Depends(get_db),
+) -> ReportExportRead:
+    tenant_id = ensure_tenant(principal)
+    parameters: dict = {}
+    if payload.start_date is not None:
+        parameters["start_date"] = payload.start_date.isoformat()
+    if payload.end_date is not None:
+        parameters["end_date"] = payload.end_date.isoformat()
+    if payload.vehicle_id is not None:
+        parameters["vehicle_id"] = str(payload.vehicle_id)
+    if payload.geofence_id is not None:
+        parameters["geofence_id"] = str(payload.geofence_id)
+
+    export = ReportExport(
+        tenant_id=tenant_id,
+        requested_by=principal.user_id,
+        report_type=payload.report_type,
+        format=payload.format,
+        parameters=parameters,
+        status="running",
+    )
+    session.add(export)
+    await session.flush()
+
+    try:
+        rows = await report_export_service.generate_rows(
+            session, tenant_id=tenant_id, report_type=payload.report_type, parameters=parameters
+        )
+        if payload.format == "json":
+            content = report_export_service.render_json(rows)
+            ext = "json"
+        else:
+            content = report_export_service.render_csv(rows)
+            ext = "csv"
+        tenant_dir = EXPORT_DIR / str(tenant_id)
+        tenant_dir.mkdir(parents=True, exist_ok=True)
+        file_path = tenant_dir / f"{export.id}.{ext}"
+        file_path.write_text(content, encoding="utf-8")
+        export.file_path = str(file_path)
+        export.status = "completed"
+        export.completed_at = datetime.now(timezone.utc)
+        export.expires_at = datetime.now(timezone.utc) + timedelta(days=1)
+    except Exception as exc:
+        export.status = "failed"
+        export.error = str(exc)
+        export.completed_at = datetime.now(timezone.utc)
+        await session.commit()
+        raise
+
+    await session.commit()
+    return _export_to_read(export)
+
+
+@router.get("/reports/exports/{export_id}", response_model=ReportExportRead)
+async def get_report_export(
+    export_id: uuid.UUID,
+    principal: Principal = Depends(require_permission("reports.read")),
+    session: AsyncSession = Depends(get_db),
+) -> ReportExportRead:
+    tenant_id = ensure_tenant(principal)
+    export = await session.get(ReportExport, export_id)
+    if export is None or export.tenant_id != tenant_id:
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Export not found.")
+    return _export_to_read(export)
+
+
+@router.get("/reports/exports/{export_id}/download")
+async def download_report_export(
+    export_id: uuid.UUID,
+    principal: Principal = Depends(require_permission("reports.read")),
+    session: AsyncSession = Depends(get_db),
+):
+    tenant_id = ensure_tenant(principal)
+    export = await session.get(ReportExport, export_id)
+    if export is None or export.tenant_id != tenant_id or export.status != "completed" or not export.file_path:
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Export not available.")
+    path = Path(export.file_path)
+    if not path.exists():
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Export file missing.")
+    media_type = "application/json" if export.format == "json" else "text/csv"
+    return FileResponse(path, media_type=media_type, filename=f"{export.report_type}.{export.format}")
+
+
+@router.get("/reports/schedules", response_model=list[ReportScheduleRead])
+async def list_report_schedules(
+    principal: Principal = Depends(require_permission("reports.read")),
+    session: AsyncSession = Depends(get_db),
+) -> list[ReportScheduleRead]:
+    tenant_id = ensure_tenant(principal)
+    from sqlalchemy import select
+
+    rows = (await session.execute(select(ReportSchedule).where(ReportSchedule.tenant_id == tenant_id).order_by(ReportSchedule.created_at.desc()))).scalars().all()
+    return [ReportScheduleRead.model_validate(r, from_attributes=True) for r in rows]
+
+
+@router.post("/reports/schedules", response_model=ReportScheduleRead, status_code=201)
+async def create_report_schedule(
+    payload: ReportScheduleCreate,
+    principal: Principal = Depends(require_permission("reports.export")),
+    session: AsyncSession = Depends(get_db),
+) -> ReportScheduleRead:
+    tenant_id = ensure_tenant(principal)
+    schedule = ReportSchedule(
+        tenant_id=tenant_id,
+        name=payload.name,
+        report_type=payload.report_type,
+        parameters=payload.parameters,
+        format=payload.format,
+        frequency=payload.frequency,
+        timezone=payload.timezone,
+        is_active=payload.is_active,
+        next_run_at=payload.next_run_at,
+        created_by=principal.user_id,
+    )
+    session.add(schedule)
+    await session.flush()
+    if schedule.created_at is None:
+        schedule.created_at = datetime.now(timezone.utc)
+    if schedule.updated_at is None:
+        schedule.updated_at = datetime.now(timezone.utc)
+    await session.commit()
+    return ReportScheduleRead.model_validate(schedule, from_attributes=True)
+
+
+@router.patch("/reports/schedules/{schedule_id}", response_model=ReportScheduleRead)
+async def update_report_schedule(
+    schedule_id: uuid.UUID,
+    payload: ReportScheduleUpdate,
+    principal: Principal = Depends(require_permission("reports.export")),
+    session: AsyncSession = Depends(get_db),
+) -> ReportScheduleRead:
+    tenant_id = ensure_tenant(principal)
+    from sqlalchemy import select
+
+    schedule = (await session.execute(select(ReportSchedule).where(ReportSchedule.id == schedule_id, ReportSchedule.tenant_id == tenant_id))).scalar_one_or_none()
+    if schedule is None:
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Schedule not found.")
+    if payload.name is not None:
+        schedule.name = payload.name
+    if payload.report_type is not None:
+        schedule.report_type = payload.report_type
+    if payload.format is not None:
+        schedule.format = payload.format
+    if payload.frequency is not None:
+        schedule.frequency = payload.frequency
+    if payload.parameters is not None:
+        schedule.parameters = payload.parameters
+    if payload.timezone is not None:
+        schedule.timezone = payload.timezone
+    if payload.is_active is not None:
+        schedule.is_active = payload.is_active
+    if payload.next_run_at is not None:
+        schedule.next_run_at = payload.next_run_at
+    schedule.updated_at = datetime.now(timezone.utc)
+    await session.commit()
+    return ReportScheduleRead.model_validate(schedule, from_attributes=True)
+
+
+@router.delete("/reports/schedules/{schedule_id}", status_code=204)
+async def delete_report_schedule(
+    schedule_id: uuid.UUID,
+    principal: Principal = Depends(require_permission("reports.export")),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    tenant_id = ensure_tenant(principal)
+    from sqlalchemy import select
+
+    schedule = (await session.execute(select(ReportSchedule).where(ReportSchedule.id == schedule_id, ReportSchedule.tenant_id == tenant_id))).scalar_one_or_none()
+    if schedule is None:
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Schedule not found.")
+    await session.delete(schedule)
+    await session.commit()

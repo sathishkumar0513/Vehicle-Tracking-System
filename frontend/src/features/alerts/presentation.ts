@@ -97,12 +97,17 @@ export const THRESHOLD_CONFIG: Record<
   },
 };
 
+export function isGeofenceAlertType(alertType: string): boolean {
+  return alertType === "geofence_entry" || alertType === "geofence_exit";
+}
+
 export interface RuleFormValues {
   name: string;
   description: string;
   alertType: string;
   severity: string;
   vehicleId: string;
+  geofenceIds: string[];
   thresholdValue: string;
   cooldownSeconds: string;
   isActive: boolean;
@@ -115,6 +120,7 @@ export function defaultRuleForm(alertType: string): RuleFormValues {
     alertType,
     severity: "medium",
     vehicleId: "",
+    geofenceIds: [],
     thresholdValue: THRESHOLD_CONFIG[alertType]?.defaultValue ?? "",
     cooldownSeconds: "0",
     isActive: true,
@@ -157,6 +163,22 @@ export function ruleScopeLabel(rule: AlertRuleRead): string {
     return "All vehicles";
   }
   return rule.vehicle_registration_number ?? `Vehicle ${shortId(rule.vehicle_id)}`;
+}
+
+export function geofenceScopeLabel(rule: AlertRuleRead): string {
+  if (rule.geofence_ids.length === 0) {
+    return rule.deleted_geofence_ids.length > 0
+      ? "Selected geofences were deleted"
+      : "All geofences";
+  }
+  return rule.geofence_ids
+    .map((geofenceId, index) => {
+      const name = rule.geofence_names[index] ?? geofenceId;
+      return rule.inactive_geofence_ids.includes(geofenceId)
+        ? `${name} (inactive)`
+        : name;
+    })
+    .join(", ");
 }
 
 export function formatCooldown(seconds: number): string {

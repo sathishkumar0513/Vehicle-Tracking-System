@@ -339,6 +339,16 @@ async def _ingest(
                     emergency=is_emergency,
                     device_online=is_device_online,
                 )
+                await alert_evaluation.evaluate_geofence_alerts(
+                    session,
+                    tenant_id=tenant_id,
+                    vehicle_id=vehicle_id,
+                    device_id=device_id,
+                    position_id=position_id,
+                    fix_time=mapped.fix_time,
+                    latitude=mapped.latitude,
+                    longitude=mapped.longitude,
+                )
         except Exception:
             logger.exception("Alert evaluation failed for device %s", device_id)
 

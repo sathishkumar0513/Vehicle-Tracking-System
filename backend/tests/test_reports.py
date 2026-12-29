@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import csv
+import io
+import json
+import uuid
+from datetime import date, datetime, timedelta, timezone
 
+import psycopg
+
+from tests.db_utils import owner_dsn
 from tests.helpers import bearer, create_company_with_admin, create_vehicle, login_ok
 
 
@@ -37,3 +44,299 @@ async def test_report_endpoints_basic(client, platform_admin):
         f"/api/v1/reports/daily?start_date={start}&end_date={end}&vehicle_id={vehicle_id}", headers=headers
     )
     assert daily.status_code == 200, daily.text
+
+
+async def test_geofence_report_from_entry_exit_alerts(client, platform_admin):
+    company_a = await create_company_with_admin(
+        client, platform_admin["access_token"], name="Geo Report Co", admin_email="georeport@co.in"
+    )
+    session_a = await login_ok(client, "georeport@co.in")
+    token_a = session_a["access_token"]
+    headers_a = bearer(token_a)
+    vehicle_a = await create_vehicle(client, token_a, registration_number="KA03GR1001")
+
+    company_b = await create_company_with_admin(
+        client, platform_admin["access_token"], name="Geo Report B", admin_email="georeport-b@co.in"
+    )
+    session_b = await login_ok(client, "georeport-b@co.in")
+    headers_b = bearer(session_b["access_token"])
+    vehicle_b = await create_vehicle(
+        client, session_b["access_token"], registration_number="KA03GR2001"
+    )
+
+    zone_a = uuid.uuid4()
+    zone_b = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    def insert_alert(
+        tenant_id: str,
+        *,
+        alert_type: str,
+        occurred_at: datetime,
+        vehicle_id: str | None,
+        details: dict,
+        message: str,
+    ) -> str:
+        alert_id = str(uuid.uuid4())
+        with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO alerts (id, tenant_id, vehicle_id, alert_type, severity, "
+                "status, occurred_at, message, details) "
+                "VALUES (%s, %s, %s, %s, 'high', 'open', %s, %s, %s::jsonb)",
+                (
+                    uuid.UUID(alert_id),
+                    uuid.UUID(tenant_id),
+                    uuid.UUID(vehicle_id) if vehicle_id else None,
+                    alert_type,
+                    occurred_at,
+                    message,
+                    json.dumps(details),
+                ),
+            )
+        return alert_id
+
+    entry_id = insert_alert(
+        company_a["id"],
+        alert_type="geofence_entry",
+        occurred_at=now - timedelta(minutes=10),
+        vehicle_id=vehicle_a["id"],
+        details={"geofence_id": str(zone_a), "geofence_name": "Depot A"},
+        message="Vehicle entered geofence Depot A.",
+    )
+    exit_id = insert_alert(
+        company_a["id"],
+        alert_type="geofence_exit",
+        occurred_at=now - timedelta(minutes=5),
+        vehicle_id=vehicle_a["id"],
+        details={"geofence_id": str(zone_b), "geofence_name": "Depot B"},
+        message="Vehicle exited geofence Depot B.",
+    )
+    insert_alert(
+        company_a["id"],
+        alert_type="overspeed",
+        occurred_at=now - timedelta(minutes=1),
+        vehicle_id=vehicle_a["id"],
+        details={"speed_kmh": 90},
+        message="Speeding",
+    )
+    insert_alert(
+        company_b["id"],
+        alert_type="geofence_entry",
+        occurred_at=now - timedelta(minutes=2),
+        vehicle_id=vehicle_b["id"],
+        details={"geofence_id": str(uuid.uuid4()), "geofence_name": "Other"},
+        message="Other company entry",
+    )
+
+    today = date.today()
+    response = await client.get(
+        "/api/v1/reports/geofence",
+        params={"start_date": today.isoformat(), "end_date": today.isoformat()},
+        headers=headers_a,
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    assert [row["alert_id"] for row in rows] == [exit_id, entry_id]
+    assert all(row["alert_type"] in ("geofence_entry", "geofence_exit") for row in rows)
+    first = rows[0]
+    assert set(first) == {
+        "alert_id",
+        "vehicle_id",
+        "registration_number",
+        "geofence_id",
+        "geofence_name",
+        "alert_type",
+        "severity",
+        "status",
+        "occurred_at",
+        "message",
+    }
+    assert first["vehicle_id"] == vehicle_a["id"]
+    assert first["registration_number"] == "KA03GR1001"
+    assert first["geofence_id"] == str(zone_b)
+    assert first["geofence_name"] == "Depot B"
+    assert first["alert_type"] == "geofence_exit"
+    assert first["severity"] == "high"
+    assert first["status"] == "open"
+    assert first["message"] == "Vehicle exited geofence Depot B."
+    assert rows[1]["geofence_name"] == "Depot A"
+
+    by_geofence = await client.get(
+        "/api/v1/reports/geofence",
+        params={
+            "start_date": today.isoformat(),
+            "end_date": today.isoformat(),
+            "geofence_id": str(zone_a),
+        },
+        headers=headers_a,
+    )
+    assert by_geofence.status_code == 200, by_geofence.text
+    assert [row["alert_id"] for row in by_geofence.json()] == [entry_id]
+
+    by_vehicle = await client.get(
+        "/api/v1/reports/geofence",
+        params={
+            "start_date": today.isoformat(),
+            "end_date": today.isoformat(),
+            "vehicle_id": vehicle_a["id"],
+        },
+        headers=headers_a,
+    )
+    assert by_vehicle.status_code == 200
+    assert [row["alert_id"] for row in by_vehicle.json()] == [exit_id, entry_id]
+
+    outside_range = await client.get(
+        "/api/v1/reports/geofence",
+        params={
+            "start_date": (today + timedelta(days=1)).isoformat(),
+            "end_date": (today + timedelta(days=2)).isoformat(),
+        },
+        headers=headers_a,
+    )
+    assert outside_range.status_code == 200
+    assert outside_range.json() == []
+
+    bad_range = await client.get(
+        "/api/v1/reports/geofence",
+        params={"start_date": today.isoformat(), "end_date": (today - timedelta(days=1)).isoformat()},
+        headers=headers_a,
+    )
+    assert bad_range.status_code == 400
+    assert bad_range.json()["error"]["code"] == "invalid_range"
+
+    other_company = await client.get(
+        "/api/v1/reports/geofence",
+        params={"start_date": today.isoformat(), "end_date": today.isoformat()},
+        headers=headers_b,
+    )
+    assert other_company.status_code == 200
+    assert len(other_company.json()) == 1
+    assert other_company.json()[0]["registration_number"] == "KA03GR2001"
+    assert company_a["id"] != company_b["id"]
+
+    csv_export = await client.post(
+        "/api/v1/reports/export",
+        json={
+            "report_type": "geofence",
+            "format": "csv",
+            "start_date": today.isoformat(),
+            "end_date": today.isoformat(),
+        },
+        headers=headers_a,
+    )
+    assert csv_export.status_code == 201, csv_export.text
+    csv_job = csv_export.json()
+    assert csv_job["status"] == "completed"
+    assert csv_job["report_type"] == "geofence"
+    assert csv_job["format"] == "csv"
+    assert csv_job["download_url"]
+
+    csv_download = await client.get(csv_job["download_url"], headers=headers_a)
+    assert csv_download.status_code == 200
+    csv_rows = list(csv.DictReader(io.StringIO(csv_download.text)))
+    assert [row["alert_id"] for row in csv_rows] == [exit_id, entry_id]
+    assert csv_rows[0]["geofence_name"] == "Depot B"
+    assert csv_rows[0]["registration_number"] == "KA03GR1001"
+
+    json_export = await client.post(
+        "/api/v1/reports/export",
+        json={
+            "report_type": "geofence",
+            "format": "json",
+            "start_date": today.isoformat(),
+            "end_date": today.isoformat(),
+            "geofence_id": str(zone_a),
+        },
+        headers=headers_a,
+    )
+    assert json_export.status_code == 201, json_export.text
+    json_job = json_export.json()
+    assert json_job["status"] == "completed"
+    assert json_job["parameters"]["geofence_id"] == str(zone_a)
+
+    json_download = await client.get(json_job["download_url"], headers=headers_a)
+    assert json_download.status_code == 200
+    json_rows = json_download.json()
+    assert [row["alert_id"] for row in json_rows] == [entry_id]
+    assert json_rows[0]["geofence_name"] == "Depot A"
+
+    foreign_download = await client.get(csv_job["download_url"], headers=headers_b)
+    assert foreign_download.status_code == 404
+
+    foreign_filter = await client.post(
+        "/api/v1/reports/export",
+        json={
+            "report_type": "geofence",
+            "format": "json",
+            "start_date": today.isoformat(),
+            "end_date": today.isoformat(),
+            "geofence_id": str(zone_a),
+        },
+        headers=headers_b,
+    )
+    assert foreign_filter.status_code == 201, foreign_filter.text
+    foreign_rows = await client.get(foreign_filter.json()["download_url"], headers=headers_b)
+    assert foreign_rows.status_code == 200
+    assert foreign_rows.json() == []
+
+
+async def test_geofence_report_export_filters_by_vehicle(client, platform_admin):
+    company = await create_company_with_admin(
+        client, platform_admin["access_token"], name="Geo Export Vehicle Co", admin_email="geoexportvehicle@co.in"
+    )
+    session = await login_ok(client, "geoexportvehicle@co.in")
+    token = session["access_token"]
+    headers = bearer(token)
+    vehicle_a = await create_vehicle(client, token, registration_number="KA03EX3001")
+    vehicle_b = await create_vehicle(client, token, registration_number="KA03EX3002")
+
+    now = datetime.now(timezone.utc)
+
+    def insert_alert(alert_type: str, occurred_at: datetime, vehicle_id: str, zone_name: str) -> str:
+        alert_id = str(uuid.uuid4())
+        with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO alerts (id, tenant_id, vehicle_id, alert_type, severity, "
+                "status, occurred_at, message, details) "
+                "VALUES (%s, %s, %s, %s, 'high', 'open', %s, %s, %s::jsonb)",
+                (
+                    uuid.UUID(alert_id),
+                    uuid.UUID(company["id"]),
+                    uuid.UUID(vehicle_id),
+                    alert_type,
+                    occurred_at,
+                    f"Vehicle {alert_type} {zone_name}.",
+                    json.dumps({"geofence_id": str(uuid.uuid4()), "geofence_name": zone_name}),
+                ),
+            )
+        return alert_id
+
+    alert_a1 = insert_alert("geofence_entry", now - timedelta(minutes=10), vehicle_a["id"], "Depot A")
+    alert_b1 = insert_alert("geofence_entry", now - timedelta(minutes=8), vehicle_b["id"], "Depot B")
+    alert_a2 = insert_alert("geofence_exit", now - timedelta(minutes=5), vehicle_a["id"], "Depot A")
+
+    today = date.today().isoformat()
+    export = await client.post(
+        "/api/v1/reports/export",
+        json={
+            "report_type": "geofence",
+            "format": "json",
+            "start_date": today,
+            "end_date": today,
+            "vehicle_id": vehicle_a["id"],
+        },
+        headers=headers,
+    )
+    assert export.status_code == 201, export.text
+    job = export.json()
+    assert job["status"] == "completed"
+    assert job["parameters"]["vehicle_id"] == vehicle_a["id"]
+    assert job["download_url"]
+
+    download = await client.get(job["download_url"], headers=headers)
+    assert download.status_code == 200
+    rows = download.json()
+    assert [row["alert_id"] for row in rows] == [alert_a2, alert_a1]
+    assert all(row["vehicle_id"] == vehicle_a["id"] for row in rows)
+    assert all(row["registration_number"] == "KA03EX3001" for row in rows)
+    assert alert_b1 not in {row["alert_id"] for row in rows}

@@ -1,3 +1,13 @@
+export function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function weekAgoIso(): string {
+  const date = new Date();
+  date.setDate(date.getDate() - 7);
+  return date.toISOString().slice(0, 10);
+}
+
 export function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")

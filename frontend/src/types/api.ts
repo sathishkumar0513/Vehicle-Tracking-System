@@ -157,6 +157,10 @@ export interface AlertRuleRead {
   severity: string;
   vehicle_id: string | null;
   vehicle_registration_number: string | null;
+  geofence_ids: string[];
+  geofence_names: string[];
+  inactive_geofence_ids: string[];
+  deleted_geofence_ids: string[];
   threshold: Record<string, unknown>;
   cooldown_seconds: number;
   is_active: boolean;
@@ -172,6 +176,7 @@ export interface AlertRulePayload {
   alert_type: string;
   severity: string;
   vehicle_id: string | null;
+  geofence_ids: string[];
   threshold: Record<string, number>;
   cooldown_seconds: number;
   is_active: boolean;
@@ -526,4 +531,31 @@ export interface CompanySettingsUpdatePayload {
   offline_threshold_minutes?: number | null;
   overspeed_threshold_kmh?: number | null;
   stoppage_threshold_minutes?: number | null;
+}
+
+export interface ReportExportRead {
+  id: string;
+  report_type: string;
+  format: string;
+  status: string;
+  parameters: Record<string, unknown>;
+  created_at: string;
+  completed_at: string | null;
+  expires_at: string | null;
+  download_url: string | null;
+}
+
+export interface GeofenceRead {
+  id: string;
+  name: string;
+  description: string | null;
+  shape_type: string;
+  center_latitude: number | null;
+  center_longitude: number | null;
+  radius_m: number | null;
+  polygon: number[][] | null;
+  vehicle_id: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }

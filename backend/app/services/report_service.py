@@ -17,6 +17,7 @@ from app.schemas.report import (
     DeviceHealthRow,
     DistanceRow,
     FleetUtilizationRow,
+    GeofenceEventRow,
     IdleRow,
     OfflineVehicleRow,
     OverspeedRow,
@@ -253,6 +254,60 @@ async def overspeed_report(
                 occurred_at=alert.occurred_at,
                 speed_kmh=details.get("speed_kmh"),
                 threshold_kmh=details.get("threshold_kmh"),
+                message=alert.message,
+            )
+        )
+    return result
+
+
+async def geofence_report(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    start_date: date,
+    end_date: date,
+    vehicle_id: uuid.UUID | None,
+    geofence_id: uuid.UUID | None = None,
+) -> list[GeofenceEventRow]:
+    _validate_range(start_date, end_date)
+    conditions = [
+        Alert.tenant_id == tenant_id,
+        Alert.alert_type.in_(("geofence_entry", "geofence_exit")),
+        Alert.occurred_at >= _start_dt(start_date),
+        Alert.occurred_at <= _end_dt(end_date),
+    ]
+    if vehicle_id is not None:
+        conditions.append(Alert.vehicle_id == vehicle_id)
+    if geofence_id is not None:
+        conditions.append(Alert.details["geofence_id"].astext == str(geofence_id))
+    stmt = (
+        select(Alert, Vehicle.registration_number)
+        .outerjoin(Vehicle, and_(Vehicle.tenant_id == Alert.tenant_id, Vehicle.id == Alert.vehicle_id))
+        .where(*conditions)
+        .order_by(Alert.occurred_at.desc(), Alert.id.desc())
+    )
+    rows = (await session.execute(stmt)).all()
+    result: list[GeofenceEventRow] = []
+    for alert, registration_number in rows:
+        details = alert.details or {}
+        raw_geofence_id = details.get("geofence_id")
+        parsed_geofence_id: uuid.UUID | None = None
+        if raw_geofence_id is not None:
+            try:
+                parsed_geofence_id = uuid.UUID(str(raw_geofence_id))
+            except ValueError:
+                parsed_geofence_id = None
+        result.append(
+            GeofenceEventRow(
+                alert_id=alert.id,
+                vehicle_id=alert.vehicle_id,
+                registration_number=registration_number,
+                geofence_id=parsed_geofence_id,
+                geofence_name=details.get("geofence_name"),
+                alert_type=alert.alert_type,
+                severity=alert.severity,
+                status=alert.status,
+                occurred_at=alert.occurred_at,
                 message=alert.message,
             )
         )

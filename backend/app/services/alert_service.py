@@ -34,6 +34,8 @@ from app.schemas.alert import (
 )
 from app.schemas.common import Page
 
+GEOFENCE_ALERT_TYPES = ("geofence_entry", "geofence_exit")
+
 # alert_type -> (threshold key, minimum, maximum, minimum is exclusive)
 THRESHOLD_RULES: dict[str, tuple[str, float, float, bool]] = {
     "overspeed": ("speed_kmh", 0.0, 300.0, True),
@@ -118,20 +120,56 @@ def _validate_threshold(alert_type: str, threshold: dict[str, Any]) -> dict[str,
     return {key: value if isinstance(value, int) else numeric}
 
 
-def _rule_snapshot(rule: AlertRule) -> dict[str, Any]:
+async def _validate_geofence_scope(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    alert_type: str,
+    geofence_ids: list[uuid.UUID] | None,
+) -> list[uuid.UUID]:
+    requested = list(dict.fromkeys(geofence_ids or []))
+    if alert_type not in GEOFENCE_ALERT_TYPES:
+        if requested:
+            raise api_error(
+                400,
+                "invalid_geofence_scope",
+                "Geofence scope applies only to geofence_entry and geofence_exit rules.",
+            )
+        return []
+    existing = await repo.get_existing_geofence_ids(
+        session, tenant_id=tenant_id, geofence_ids=requested
+    )
+    if len(existing) != len(requested):
+        raise api_error(404, "not_found", "Geofence not found.")
+    return requested
+
+
+def _rule_geofence_ids(
+    geofences: list[tuple[uuid.UUID, str, bool, bool]],
+) -> list[uuid.UUID]:
+    return [geofence_id for geofence_id, _, _, is_deleted in geofences if not is_deleted]
+
+
+def _rule_snapshot(rule: AlertRule, geofence_ids: list[uuid.UUID]) -> dict[str, Any]:
     return {
         "name": rule.name,
         "description": rule.description,
         "alert_type": rule.alert_type,
         "severity": rule.severity,
         "vehicle_id": str(rule.vehicle_id) if rule.vehicle_id is not None else None,
+        "geofence_ids": sorted(str(geofence_id) for geofence_id in geofence_ids),
         "threshold": dict(rule.threshold or {}),
         "cooldown_seconds": rule.cooldown_seconds,
         "is_active": rule.is_active,
     }
 
 
-def _rule_read(rule: AlertRule, vehicle: Vehicle | None) -> AlertRuleRead:
+def _rule_read(
+    rule: AlertRule,
+    vehicle: Vehicle | None,
+    geofences: list[tuple[uuid.UUID, str, bool, bool]],
+) -> AlertRuleRead:
+    live = [row for row in geofences if not row[3]]
     return AlertRuleRead(
         id=rule.id,
         name=rule.name,
@@ -142,6 +180,14 @@ def _rule_read(rule: AlertRule, vehicle: Vehicle | None) -> AlertRuleRead:
         vehicle_registration_number=(
             vehicle.registration_number if vehicle is not None else None
         ),
+        geofence_ids=_rule_geofence_ids(geofences),
+        geofence_names=[name for _, name, _, _ in live],
+        inactive_geofence_ids=[
+            geofence_id for geofence_id, _, is_active, _ in live if not is_active
+        ],
+        deleted_geofence_ids=[
+            geofence_id for geofence_id, _, _, is_deleted in geofences if is_deleted
+        ],
         threshold=dict(rule.threshold or {}),
         cooldown_seconds=rule.cooldown_seconds,
         is_active=rule.is_active,
@@ -227,6 +273,12 @@ async def create_rule(
     existing = await repo.get_rule_by_name(session, tenant_id=tenant_id, name=payload.name)
     if existing is not None:
         raise api_error(409, "name_exists", "An alert rule with this name already exists.")
+    geofence_ids = await _validate_geofence_scope(
+        session,
+        tenant_id=tenant_id,
+        alert_type=payload.alert_type,
+        geofence_ids=payload.geofence_ids,
+    )
 
     now = datetime.now(timezone.utc)
     rule = AlertRule(
@@ -253,6 +305,11 @@ async def create_rule(
             409, "name_exists", "An alert rule with this name already exists."
         ) from None
     await session.refresh(rule)
+    if geofence_ids:
+        await repo.replace_rule_geofences(
+            session, tenant_id=tenant_id, rule_id=rule.id, geofence_ids=geofence_ids
+        )
+        await session.flush()
 
     await audit_repo.add_audit_log(
         session,
@@ -261,10 +318,13 @@ async def create_rule(
         action="alert_rule.create",
         resource_type="alert_rule",
         resource_id=str(rule.id),
-        after=_rule_snapshot(rule),
+        after=_rule_snapshot(rule, geofence_ids),
         meta=meta,
     )
-    return _rule_read(rule, vehicle)
+    geofences = await repo.get_rule_geofences(
+        session, tenant_id=tenant_id, rule_ids=[rule.id]
+    )
+    return _rule_read(rule, vehicle, geofences.get(rule.id, []))
 
 
 async def list_rules(
@@ -292,8 +352,14 @@ async def list_rules(
         limit=page_size,
         offset=(page - 1) * page_size,
     )
+    scope = await repo.get_rule_geofences(
+        session, tenant_id=tenant_id, rule_ids=[rule.id for rule, _ in rows]
+    )
     return Page(
-        items=[_rule_read(rule, vehicle) for rule, vehicle in rows],
+        items=[
+            _rule_read(rule, vehicle, scope.get(rule.id, []))
+            for rule, vehicle in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,
@@ -304,7 +370,10 @@ async def get_rule(session: AsyncSession, *, tenant_id: uuid.UUID, rule_id: uuid
     row = await repo.get_rule_with_vehicle(session, tenant_id=tenant_id, rule_id=rule_id)
     if row is None:
         raise api_error(404, "not_found", "Alert rule not found.")
-    return _rule_read(*row)
+    scope = await repo.get_rule_geofences(
+        session, tenant_id=tenant_id, rule_ids=[rule_id]
+    )
+    return _rule_read(row[0], row[1], scope.get(rule_id, []))
 
 
 async def update_rule(
@@ -321,7 +390,11 @@ async def update_rule(
     )
     if rule is None:
         raise api_error(404, "not_found", "Alert rule not found.")
-    before = _rule_snapshot(rule)
+    scope = await repo.get_rule_geofences(
+        session, tenant_id=tenant_id, rule_ids=[rule.id]
+    )
+    geofence_ids = _rule_geofence_ids(scope.get(rule.id, []))
+    before = _rule_snapshot(rule, geofence_ids)
     changes = payload.model_dump(exclude_unset=True)
 
     # Non-nullable fields: an explicit null is treated as "no change".
@@ -357,6 +430,20 @@ async def update_rule(
     effective_threshold = _validate_threshold(
         effective_type, changes.pop("threshold", rule.threshold or {})
     )
+    scope_changed = "geofence_ids" in changes
+    if scope_changed:
+        geofence_ids = await _validate_geofence_scope(
+            session,
+            tenant_id=tenant_id,
+            alert_type=effective_type,
+            geofence_ids=changes.pop("geofence_ids"),
+        )
+    elif geofence_ids and effective_type not in GEOFENCE_ALERT_TYPES:
+        raise api_error(
+            400,
+            "invalid_geofence_scope",
+            "Geofence scope applies only to geofence_entry and geofence_exit rules.",
+        )
     rule.alert_type = effective_type
     rule.threshold = effective_threshold
     if "severity" in changes:
@@ -377,6 +464,11 @@ async def update_rule(
             409, "name_exists", "An alert rule with this name already exists."
         ) from None
     await session.refresh(rule)
+    if scope_changed:
+        await repo.replace_rule_geofences(
+            session, tenant_id=tenant_id, rule_id=rule.id, geofence_ids=geofence_ids
+        )
+        await session.flush()
 
     await audit_repo.add_audit_log(
         session,
@@ -386,13 +478,16 @@ async def update_rule(
         resource_type="alert_rule",
         resource_id=str(rule.id),
         before=before,
-        after=_rule_snapshot(rule),
+        after=_rule_snapshot(rule, geofence_ids),
         meta=meta,
     )
     row = await repo.get_rule_with_vehicle(session, tenant_id=tenant_id, rule_id=rule.id)
     if row is None:
         raise api_error(404, "not_found", "Alert rule not found.")
-    return _rule_read(*row)
+    scope = await repo.get_rule_geofences(
+        session, tenant_id=tenant_id, rule_ids=[rule.id]
+    )
+    return _rule_read(row[0], row[1], scope.get(rule.id, []))
 
 
 async def delete_rule(
@@ -408,7 +503,10 @@ async def delete_rule(
     )
     if rule is None:
         raise api_error(404, "not_found", "Alert rule not found.")
-    before = _rule_snapshot(rule)
+    scope = await repo.get_rule_geofences(
+        session, tenant_id=tenant_id, rule_ids=[rule.id]
+    )
+    before = _rule_snapshot(rule, _rule_geofence_ids(scope.get(rule.id, [])))
     now = datetime.now(timezone.utc)
     rule.deleted_at = now
     rule.is_active = False
@@ -437,6 +535,7 @@ async def list_alerts(
     tenant_id: uuid.UUID,
     status: str | None,
     alert_type: str | None,
+    alert_types: list[str] | None = None,
     vehicle_id: uuid.UUID | None,
     from_time: datetime | None,
     to_time: datetime | None,
@@ -460,6 +559,7 @@ async def list_alerts(
         tenant_id=tenant_id,
         status=status_value,
         alert_type=type_value,
+        alert_types=alert_types,
         vehicle_id=vehicle_id,
         from_time=start,
         to_time=end,

@@ -11,8 +11,12 @@ from `pgcrypto`). All timestamps are `timestamptz` stored in UTC.
 > `0005_alerts` (alert rules, alerts, RLS), `0006_alert_evaluation` (offline tenant lookup
 > function, cooldown index), `0007_ws_alert_index` (alert poll index for the tracking
 > WebSocket) and `0008_alert_notifications` (notifications, delivery logs, stoppage and
-> power state columns, worker lookup functions, RLS) are applied. PostGIS is not yet installed on the local
-> PostgreSQL 18 instance; enable it before geofence work.
+> power state columns, worker lookup functions, RLS), `0012_geofences` (geofences,
+> geofence_states, RLS), `0013_rule_geofence_scope` (alert_rule_geofences, RLS) and
+> `0014_rule_geofence_tenant_fks` (tenant-scoped foreign keys for rule geofence scope) are
+> applied. PostGIS is installed, but the geofence module does
+> not use it: shapes are stored in plain columns and JSONB, and inside/outside checks run
+> in Python.
 
 ## 1. Roles and privileges
 
@@ -134,7 +138,8 @@ Notes:
 
 | Table | Purpose / key columns |
 |---|---|
-| `alert_rules` | `tenant_id`, name (unique per company among non-deleted rules, case-insensitive), description, alert_type (`overspeed`, `offline`, `ignition_on`, `ignition_off`, `geofence_entry`, `geofence_exit`, `power_disconnect`, `device_online`, `emergency`, `unusual_stoppage`), severity (`low`, `medium`, `high`, `critical`), vehicle_id (`NULL` = all vehicles), threshold jsonb, cooldown_seconds (0–604800), is_active, created_by, updated_by, `deleted_at`. Geofence scope is pending |
+| `alert_rules` | `tenant_id`, name (unique per company among non-deleted rules, case-insensitive), description, alert_type (`overspeed`, `offline`, `ignition_on`, `ignition_off`, `geofence_entry`, `geofence_exit`, `power_disconnect`, `device_online`, `emergency`, `unusual_stoppage`), severity (`low`, `medium`, `high`, `critical`), vehicle_id (`NULL` = all vehicles), threshold jsonb, cooldown_seconds (0–604800), is_active, created_by, updated_by, `deleted_at`. Geofence scope for `geofence_entry` and `geofence_exit` rules is stored in `alert_rule_geofences` |
+| `alert_rule_geofences` | Chosen geofences for a rule: `tenant_id`, rule_id, geofence_id. Primary key `(tenant_id, rule_id, geofence_id)`; FKs to `companies`, `alert_rules` and `geofences` on delete CASCADE; strict tenant RLS. No rows for a rule means all geofences. Rows are only allowed for `geofence_entry` and `geofence_exit` rules (checked in the API service) |
 | `alerts` | `tenant_id`, vehicle_id, device_id, trip_id, rule_id, alert_type, severity, status (`open`, `acknowledged`, `resolved`), occurred_at, position_id (no FK: `positions` is partitioned by `fix_time`), message, details jsonb, acknowledged_by, acknowledged_at, resolved_by, resolved_at. `driver_id` and `geofence_id` are pending |
 | `notifications` | One record per alert and channel: `tenant_id`, alert_id, channel (`in_app`, `email`, `sms`, `whatsapp`), status (`pending`, `sent`, `failed`), attempts, last_error, sent_at, created_at, updated_at. Unique `(tenant_id, alert_id, channel)` and `(tenant_id, id)`; composite tenant FK to `alerts`; strict tenant RLS |
 | `notification_templates` | Planned (not created yet): `tenant_id NULL` for system templates, code, channel, subject, body template, language |
@@ -147,11 +152,10 @@ notifications. They must never be suppressed or rerouted by customer alert rules
 
 | Table | Purpose / key columns |
 |---|---|
-| `geofences` | `tenant_id`, name, description, shape (`circle`, `polygon`), center geography(Point), radius_m, geom geography(Polygon), is_active, `deleted_at`, created_by |
-| `geofence_vehicle_assignments` | `tenant_id`, geofence_id, vehicle_id, created_at. Unique `(geofence_id, vehicle_id)` |
-| `geofence_events` | `tenant_id`, geofence_id, vehicle_id, device_id, position_id, event_type (`entry`, `exit`, `dwell`), occurred_at, duration_seconds. Unique on `(geofence_id, vehicle_id, occurred_at, event_type)` to prevent duplicates |
+| `geofences` | `id`, `tenant_id`, name, description, shape_type (`circle`, `polygon`; check constraint), center_latitude, center_longitude, radius_m (circle only), polygon jsonb (polygon only: array of `[latitude, longitude]` pairs, at least 3), vehicle_id (`NULL` = all vehicles, FK to `vehicles` on delete SET NULL), is_active, created_by (FK to `users` on delete SET NULL), created_at, updated_at, `deleted_at`. Soft delete sets `deleted_at` and `is_active` false. Shape rules are checked in the API schema; shape math runs in Python, not PostGIS |
+| `geofence_states` | Last known inside/outside state per vehicle and geofence: `tenant_id`, vehicle_id, geofence_id, inside (boolean, default false), updated_at. Primary key `(tenant_id, vehicle_id, geofence_id)`; FKs to `companies`, `vehicles` and `geofences` on delete CASCADE. Geofence entry/exit events are stored as `alerts` rows (`alert_type` `geofence_entry` or `geofence_exit`) with `details` holding `geofence_id` and `geofence_name` |
 
-Spatial indexes: GiST on `geofences.geom`, `geofences.center`, `positions.geom`.
+Both geofence tables have tenant RLS (`tenant_id = app_current_tenant_id()`). Indexes: `geofences` has B-tree indexes on `tenant_id` and `vehicle_id`; `geofence_states` is keyed by `(tenant_id, vehicle_id, geofence_id)`.
 
 ### 4.6 Reporting
 
@@ -227,7 +231,8 @@ vehicles  1---* vehicle_driver_assignments *---1 drivers
 companies 1---* vehicles 1---* positions (partitioned)
 vehicles  1---* trips 1---* trip_points
 vehicles  1---* alerts *---1 alert_rules
-companies 1---* geofences 1---* geofence_events
+companies 1---* alert_rules 1---* alert_rule_geofences *---1 geofences
+companies 1---* geofences 1---* geofence_states *---1 vehicles
 companies 1---* subscriptions *---1 plans 1---* invoices 1---* payment_transactions
 ```
 
@@ -259,7 +264,10 @@ erDiagram
 - `alerts`: `(tenant_id, status, occurred_at DESC)`; `(tenant_id, vehicle_id, occurred_at DESC)`;
   `(tenant_id, rule_id, vehicle_id, occurred_at DESC)` for cooldown checks;
   `(tenant_id, vehicle_id, created_at)` for tracking WebSocket alert polling.
-- `geofence_events`: `(tenant_id, vehicle_id, occurred_at DESC)`.
+- `geofences`: `(tenant_id)`, `(vehicle_id)`; `geofence_states`: PK `(tenant_id, vehicle_id, geofence_id)`.
+- `alert_rule_geofences`: PK `(tenant_id, rule_id, geofence_id)` (covers rule lookups).
+- Geofence events are read from `alerts` by `alert_type` (`geofence_entry`, `geofence_exit`),
+  ordered by `(occurred_at DESC, id DESC)`.
 - `audit_logs`: `(tenant_id, created_at DESC)`; `(tenant_id, resource_type, resource_id)`.
 - Foreign keys are always indexed.
 
@@ -325,7 +333,9 @@ erDiagram
 ## 9. Deletion and retention policy
 
 - Master records (vehicles, devices, drivers, geofences, users, companies): soft delete.
-- History (positions, trips, trip_points, alerts, geofence_events, audit_logs): not soft-deleted.
+- History (positions, trips, trip_points, alerts, audit_logs): not soft-deleted.
+- `geofence_states` is current state, not history: rows are updated in place and are not
+  soft-deleted.
 - Audit and security logs: retained per policy (minimum 180 days to be confirmed).
 - Positions: dropped by partition after `POSITIONS_RETENTION_DAYS`.
 - Company deactivation preserves data; physical purge needs an explicit, audited workflow.

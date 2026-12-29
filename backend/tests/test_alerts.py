@@ -23,6 +23,10 @@ RULE_FIELDS = {
     "severity",
     "vehicle_id",
     "vehicle_registration_number",
+    "geofence_ids",
+    "geofence_names",
+    "inactive_geofence_ids",
+    "deleted_geofence_ids",
     "threshold",
     "cooldown_seconds",
     "is_active",
@@ -93,6 +97,24 @@ async def _invite_and_login(client, admin_token: str, *, email: str, role: str) 
 
 async def _create_rule(client, headers, **payload):
     response = await client.post("/api/v1/alerts/rules", json=payload, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _create_geofence(
+    client, headers, name: str, latitude: float, longitude: float
+) -> dict:
+    response = await client.post(
+        "/api/v1/geofences",
+        json={
+            "name": name,
+            "shape_type": "circle",
+            "center_latitude": latitude,
+            "center_longitude": longitude,
+            "radius_m": 500,
+        },
+        headers=headers,
+    )
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -1179,6 +1201,23 @@ async def test_alert_tables_use_strict_tenant_rls(client, platform_admin):
         threshold={"speed_kmh": 80},
     )
 
+    geofence_a = await _create_geofence(client, headers_a, "RLS Zone A", 12.97, 77.59)
+    geofence_b = await _create_geofence(client, headers_b, "RLS Zone B", 12.98, 77.60)
+    scoped_rule_a = await _create_rule(
+        client,
+        headers_a,
+        name="Scoped rule",
+        alert_type="geofence_entry",
+        geofence_ids=[geofence_a["id"]],
+    )
+    scoped_rule_b = await _create_rule(
+        client,
+        headers_b,
+        name="Scoped rule",
+        alert_type="geofence_entry",
+        geofence_ids=[geofence_b["id"]],
+    )
+
     alert_a = _insert_alert(
         company_a["id"],
         occurred_at=NOW,
@@ -1194,17 +1233,24 @@ async def test_alert_tables_use_strict_tenant_rls(client, platform_admin):
         message="B alert",
     )
 
-    # No context: nothing visible in either alert table.
+    # No context: nothing visible in any alert or scope table.
     with app_connection() as conn:
-        for table in ("alert_rules", "alerts"):
+        for table in ("alert_rules", "alerts", "alert_rule_geofences"):
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
 
     # Tenant A sees only its own rows; cross-tenant updates affect zero rows.
     with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
         rule_ids = [row[0] for row in conn.execute("SELECT id FROM alert_rules").fetchall()]
-        assert rule_ids == [uuid.UUID(rule_a["id"])]
+        assert set(rule_ids) == {
+            uuid.UUID(rule_a["id"]),
+            uuid.UUID(scoped_rule_a["id"]),
+        }
         alert_ids = [row[0] for row in conn.execute("SELECT id FROM alerts").fetchall()]
         assert alert_ids == [uuid.UUID(alert_a)]
+        scope_rule_ids = [
+            row[0] for row in conn.execute("SELECT rule_id FROM alert_rule_geofences").fetchall()
+        ]
+        assert scope_rule_ids == [uuid.UUID(scoped_rule_a["id"])]
 
         updated_alert = conn.execute(
             "UPDATE alerts SET status = 'resolved', resolved_at = now() WHERE id = %s",
@@ -1216,6 +1262,11 @@ async def test_alert_tables_use_strict_tenant_rls(client, platform_admin):
             (uuid.UUID(rule_b["id"]),),
         )
         assert updated_rule.rowcount == 0
+        deleted_scope = conn.execute(
+            "DELETE FROM alert_rule_geofences WHERE rule_id = %s",
+            (uuid.UUID(scoped_rule_b["id"]),),
+        )
+        assert deleted_scope.rowcount == 0
 
         # Same-tenant inserts are allowed under the RLS WITH CHECK.
         inserted = conn.execute(
@@ -1244,6 +1295,13 @@ async def test_alert_tables_use_strict_tenant_rls(client, platform_admin):
                 "VALUES (%s, %s, 'ignition_on', 'low', 'open', now(), 'Rogue')",
                 (b_id, uuid.UUID(vehicle_b["id"])),
             )
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO alert_rule_geofences (tenant_id, rule_id, geofence_id) "
+                "VALUES (%s, %s, %s)",
+                (b_id, uuid.UUID(scoped_rule_b["id"]), uuid.UUID(geofence_b["id"])),
+            )
 
     # Composite tenant foreign keys block mixing tenant A's tenant_id with tenant B rows.
     with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
@@ -1268,6 +1326,20 @@ async def test_alert_tables_use_strict_tenant_rls(client, platform_admin):
                 "status, occurred_at, message) "
                 "VALUES (%s, %s, 'ignition_on', 'low', 'open', now(), 'Mixed rule')",
                 (a_id, uuid.UUID(rule_b["id"])),
+            )
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute(
+                "INSERT INTO alert_rule_geofences (tenant_id, rule_id, geofence_id) "
+                "VALUES (%s, %s, %s)",
+                (a_id, uuid.UUID(scoped_rule_b["id"]), uuid.UUID(geofence_a["id"])),
+            )
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        with pytest.raises(psycopg.errors.ForeignKeyViolation):
+            conn.execute(
+                "INSERT INTO alert_rule_geofences (tenant_id, rule_id, geofence_id) "
+                "VALUES (%s, %s, %s)",
+                (a_id, uuid.UUID(scoped_rule_a["id"]), uuid.UUID(geofence_b["id"])),
             )
 
     # API isolation and unchanged rows.
@@ -1295,4 +1367,135 @@ async def test_alert_tables_use_strict_tenant_rls(client, platform_admin):
         "SELECT name FROM alert_rules WHERE id = %s", (uuid.UUID(rule_b["id"]),)
     ) == ("Shared rule name",)
     assert fetch_one("SELECT count(*) FROM alerts") == (2,)
-    assert fetch_one("SELECT count(*) FROM alert_rules") == (2,)
+    assert fetch_one("SELECT count(*) FROM alert_rules") == (4,)
+    assert fetch_one("SELECT count(*) FROM alert_rule_geofences") == (2,)
+
+
+async def test_alert_rule_geofence_scope(client, platform_admin):
+    company_a, session_a = await _company(
+        client, platform_admin, email="geoscope@co.in", name="Geo Scope Co"
+    )
+    token_a = session_a["access_token"]
+    headers_a = bearer(token_a)
+    _, session_b = await _company(
+        client, platform_admin, email="geoscope-b@co.in", name="Geo Scope B"
+    )
+    headers_b = bearer(session_b["access_token"])
+
+    zone_a = await _create_geofence(client, headers_a, "Zone A", 12.97, 77.59)
+    zone_b = await _create_geofence(client, headers_a, "Zone B", 12.98, 77.60)
+    zone_other = await _create_geofence(client, headers_b, "Other Zone", 12.99, 77.61)
+
+    created = await _create_rule(
+        client,
+        headers_a,
+        name="Entry in chosen zones",
+        alert_type="geofence_entry",
+        geofence_ids=[zone_b["id"], zone_a["id"], zone_b["id"]],
+    )
+    assert created["geofence_ids"] == [zone_a["id"], zone_b["id"]]
+    assert created["geofence_names"] == ["Zone A", "Zone B"]
+    assert created["inactive_geofence_ids"] == []
+
+    unscoped = await _create_rule(
+        client, headers_a, name="Entry all zones", alert_type="geofence_exit"
+    )
+    assert unscoped["geofence_ids"] == []
+    assert unscoped["geofence_names"] == []
+
+    by_id = await client.get(f"/api/v1/alerts/rules/{created['id']}", headers=headers_a)
+    assert by_id.status_code == 200
+    assert by_id.json()["geofence_ids"] == [zone_a["id"], zone_b["id"]]
+    listed = await client.get("/api/v1/alerts/rules", headers=headers_a)
+    listed_scope = {row["id"]: row["geofence_ids"] for row in listed.json()["items"]}
+    assert listed_scope[created["id"]] == [zone_a["id"], zone_b["id"]]
+    assert listed_scope[unscoped["id"]] == []
+
+    for bad_geofence in (str(uuid.uuid4()), zone_other["id"]):
+        missing = await client.post(
+            "/api/v1/alerts/rules",
+            json={
+                "name": f"Bad zone {bad_geofence[:8]}",
+                "alert_type": "geofence_entry",
+                "geofence_ids": [bad_geofence],
+            },
+            headers=headers_a,
+        )
+        assert missing.status_code == 404, missing.text
+        assert missing.json()["error"]["code"] == "not_found"
+
+    wrong_type = await client.post(
+        "/api/v1/alerts/rules",
+        json={
+            "name": "Overspeed with zones",
+            "alert_type": "overspeed",
+            "threshold": {"speed_kmh": 60},
+            "geofence_ids": [zone_a["id"]],
+        },
+        headers=headers_a,
+    )
+    assert wrong_type.status_code == 400, wrong_type.text
+    assert wrong_type.json()["error"]["code"] == "invalid_geofence_scope"
+
+    bad_uuid = await client.post(
+        "/api/v1/alerts/rules",
+        json={
+            "name": "Bad uuid",
+            "alert_type": "geofence_entry",
+            "geofence_ids": ["not-a-uuid"],
+        },
+        headers=headers_a,
+    )
+    assert bad_uuid.status_code == 422
+
+    patched = await client.patch(
+        f"/api/v1/alerts/rules/{created['id']}",
+        json={"geofence_ids": [zone_b["id"]]},
+        headers=headers_a,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["geofence_ids"] == [zone_b["id"]]
+    assert patched.json()["geofence_names"] == ["Zone B"]
+
+    cleared = await client.patch(
+        f"/api/v1/alerts/rules/{created['id']}",
+        json={"geofence_ids": None},
+        headers=headers_a,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["geofence_ids"] == []
+
+    bad_patch_geofence = await client.patch(
+        f"/api/v1/alerts/rules/{created['id']}",
+        json={"geofence_ids": [zone_other["id"]]},
+        headers=headers_a,
+    )
+    assert bad_patch_geofence.status_code == 404
+
+    assert (
+        await client.patch(
+            f"/api/v1/alerts/rules/{created['id']}",
+            json={"geofence_ids": [zone_a["id"]]},
+            headers=headers_a,
+        )
+    ).status_code == 200
+    blocked_type_change = await client.patch(
+        f"/api/v1/alerts/rules/{created['id']}",
+        json={"alert_type": "ignition_on"},
+        headers=headers_a,
+    )
+    assert blocked_type_change.status_code == 400
+    assert blocked_type_change.json()["error"]["code"] == "invalid_geofence_scope"
+    cleared_type_change = await client.patch(
+        f"/api/v1/alerts/rules/{created['id']}",
+        json={"alert_type": "ignition_on", "geofence_ids": []},
+        headers=headers_a,
+    )
+    assert cleared_type_change.status_code == 200, cleared_type_change.text
+    assert cleared_type_change.json()["alert_type"] == "ignition_on"
+    assert cleared_type_change.json()["geofence_ids"] == []
+    assert fetch_one(
+        "SELECT count(*) FROM alert_rule_geofences WHERE rule_id = %s",
+        (uuid.UUID(created["id"]),),
+    ) == (0,)
+

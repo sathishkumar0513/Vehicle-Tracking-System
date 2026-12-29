@@ -88,6 +88,34 @@ class AlertRule(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class AlertRuleGeofence(Base):
+    __tablename__ = "alert_rule_geofences"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["companies.id"],
+            name="fk_alert_rule_geofences_tenant_id_companies",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "rule_id"],
+            ["alert_rules.tenant_id", "alert_rules.id"],
+            name="fk_alert_rule_geofences_tenant_rule",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "geofence_id"],
+            ["geofences.tenant_id", "geofences.id"],
+            name="fk_alert_rule_geofences_tenant_geofence",
+            ondelete="CASCADE",
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    rule_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    geofence_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+
+
 class Alert(Base):
     __tablename__ = "alerts"
     __table_args__ = (

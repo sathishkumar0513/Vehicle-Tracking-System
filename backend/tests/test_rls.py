@@ -55,6 +55,7 @@ async def test_runtime_role_is_restricted_and_tables_have_rls(client, platform_a
         "trip_points",
         "trip_events",
         "alert_rules",
+        "alert_rule_geofences",
         "alerts",
         "notifications",
         "notification_delivery_logs",

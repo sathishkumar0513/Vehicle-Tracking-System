@@ -103,17 +103,18 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
   `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
   `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
 - Alert rules and alerts are stored and served at `/api/v1/alerts` and
-  `/api/v1/alerts/rules`. Overspeed, ignition and power-disconnect rules are evaluated on
-  position ingestion, inside the ingestion transaction. Offline and unusual-stoppage
-  rules are evaluated by a periodic worker:
+  `/api/v1/alerts/rules`. Overspeed, ignition, power-disconnect and geofence
+  entry/exit rules are evaluated on position ingestion, inside the ingestion
+  transaction. Offline and unusual-stoppage rules are evaluated by a periodic worker:
   `.venv/Scripts/python -m app.workers.alert_worker` (every
   `ALERT_OFFLINE_SCAN_SECONDS`, default 60 s). Cooldown is per rule and vehicle. The
   offline worker marks `current_positions.status` as `offline` when a rule threshold is
   reached, and a new fix clears it. Every new alert creates notification records; the
   notification worker `.venv/Scripts/python -m app.workers.notification_worker` writes
   delivery logs (`in_app` is delivered; email, SMS and WhatsApp fail until a provider is
-  configured). Geofence alert types, and real notification
-  providers, are pending.
+  configured). Geofences support circle and polygon shapes at `/api/v1/geofences`, with
+  entry/exit events at `GET /api/v1/geofences/events`. Entry/exit alerts are stored as
+  normal `alerts` rows. Real notification providers are still pending.
 
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 
@@ -121,8 +122,10 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 
 - PostgreSQL 18.6 is installed and running on port 5432. Databases `sajo_vts_db` (dev) and
   `sajo_vts_test` (tests) exist, with roles `sajo_vts_owner` and `sajo_vts_app`.
-- **PostGIS is not installed** in the local PostgreSQL 18. Geofence spatial work is deferred
-  until it is installed.
+- PostGIS is installed in the local PostgreSQL 18, but the geofence module does not use
+  it. Circle and polygon shapes are stored in plain columns and JSONB, and inside checks
+  run in Python. Entry and exit alerts are stored as `alerts` rows (`geofence_entry`,
+  `geofence_exit`), with state in `geofence_states`.
 - Docker, Redis, Nginx and Traccar are not installed yet. Docker-based compose files are
   prepared in `deployment/docker/` but have not been run. Login rate limiting is currently
   in-process; move it to Redis when Redis is available.
@@ -159,7 +162,7 @@ Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` fo
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts, frontend alerts module (filters, details, notification records, acknowledge/resolve), frontend alert rules module (list, create, edit, delete), frontend trips module (filters, details, route map, events), frontend vehicles module (search, filters, create, edit, archive), frontend devices module (search, status filter, register, edit, assign/unassign, assignment history, health), frontend users module (search, invite, edit, remove), frontend company settings module (profile and settings view/edit) done; emergency and device-online alert types evaluated on position ingestion; backend and frontend drivers module (list, create, edit, archive) added; backend and frontend reports module (daily, trips, distance, idle, overspeed, offline vehicles, device health, fleet utilization) added; geofence and device-online alert types and notification providers pending |
+| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts, frontend alerts module (filters, details, notification records, acknowledge/resolve), frontend alert rules module (list, create, edit, delete), frontend trips module (filters, details, route map, events), frontend vehicles module (search, filters, create, edit, archive), frontend devices module (search, status filter, register, edit, assign/unassign, assignment history, health), frontend users module (search, invite, edit, remove), frontend company settings module (profile and settings view/edit) done; emergency and device-online alert types evaluated on position ingestion; backend and frontend drivers module (list, create, edit, archive) added; backend and frontend reports module (daily, trips, distance, idle, overspeed, offline vehicles, device health, fleet utilization) added; geofence module (circle and polygon CRUD, Python inside checks, `geofence_states` state tracking, entry/exit alerts as alerts rows, `/geofences/events` endpoint, frontend geofences page with events list) added; device-online alert type added; notification providers pending |
 | 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
 | 3 | SaaS admin, plans, billing | Not started |
 | 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |

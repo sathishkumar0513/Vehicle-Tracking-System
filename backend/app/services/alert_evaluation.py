@@ -40,7 +40,7 @@ from app.models.alerts import Alert, AlertRule
 from app.repositories import alerts as repo
 from app.repositories import tracking as tracking_repo
 from app.repositories import trips as trips_repo
-from app.services import notification_service
+from app.services import geofence_service, notification_service
 
 logger = logging.getLogger(__name__)
 
@@ -115,8 +115,13 @@ async def _in_cooldown(
     rule: AlertRule,
     vehicle_id: uuid.UUID,
     occurred_at: datetime,
+    geofence_id: uuid.UUID | None = None,
 ) -> bool:
-    """True when this rule and vehicle already alerted inside the cooldown window."""
+    """True when this rule and vehicle already alerted inside the cooldown window.
+
+    Geofence alerts also key the cooldown on the geofence, so one rule keeps a
+    separate cooldown for each geofence.
+    """
     since = occurred_at - timedelta(seconds=rule.cooldown_seconds)
     return await repo.has_alert_since(
         session,
@@ -124,6 +129,7 @@ async def _in_cooldown(
         rule_id=rule.id,
         vehicle_id=vehicle_id,
         since=since,
+        geofence_id=geofence_id,
     )
 
 
@@ -614,5 +620,77 @@ async def _evaluate_stoppage_for_tenant(
                     },
                 )
             )
+    await _store_alerts(session, alerts)
+    return len(alerts)
+
+
+async def evaluate_geofence_alerts(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    device_id: uuid.UUID,
+    position_id: uuid.UUID,
+    fix_time: datetime,
+    latitude: float,
+    longitude: float,
+) -> int:
+    """Evaluate geofence entry/exit alerts for one newer fix."""
+    geofences = await geofence_service.list_geofences(session, tenant_id=tenant_id, vehicle_id=vehicle_id)
+    active_geofences = [g for g in geofences if g.is_active]
+    if not active_geofences:
+        return 0
+
+    occurred_at = _utc(fix_time)
+    alerts: list[Alert] = []
+    trip_id: uuid.UUID | None = None
+    trip_loaded = False
+
+    for geofence in active_geofences:
+        new_inside = geofence_service.is_inside(geofence, latitude, longitude)
+        state = await geofence_service.get_state(session, tenant_id=tenant_id, vehicle_id=vehicle_id, geofence_id=geofence.id)
+        previous_inside = bool(state.inside) if state is not None else False
+        if new_inside == previous_inside:
+            continue
+
+        alert_type = "geofence_entry" if new_inside else "geofence_exit"
+        message = f"Vehicle entered geofence {geofence.name}." if new_inside else f"Vehicle exited geofence {geofence.name}."
+        rules = await repo.list_active_rules_for_type(session, tenant_id=tenant_id, alert_type=alert_type, vehicle_id=vehicle_id)
+        scoped = await repo.get_rule_geofences(
+            session, tenant_id=tenant_id, rule_ids=[rule.id for rule in rules]
+        )
+        for rule in rules:
+            rule_scope = {gid for gid, _, _, _ in scoped.get(rule.id, [])}
+            if rule_scope and geofence.id not in rule_scope:
+                continue
+            if await _in_cooldown(
+                session,
+                tenant_id=tenant_id,
+                rule=rule,
+                vehicle_id=vehicle_id,
+                occurred_at=occurred_at,
+                geofence_id=geofence.id,
+            ):
+                continue
+            if not trip_loaded:
+                trip = await trips_repo.get_ongoing_trip(session, tenant_id=tenant_id, vehicle_id=vehicle_id)
+                trip_id = trip.id if trip is not None else None
+                trip_loaded = True
+            alerts.append(
+                _new_alert(
+                    tenant_id=tenant_id,
+                    rule=rule,
+                    vehicle_id=vehicle_id,
+                    device_id=device_id,
+                    trip_id=trip_id,
+                    position_id=position_id,
+                    occurred_at=occurred_at,
+                    message=message,
+                    details={"geofence_id": str(geofence.id), "geofence_name": geofence.name},
+                )
+            )
+
+        await geofence_service.set_state(session, tenant_id=tenant_id, vehicle_id=vehicle_id, geofence_id=geofence.id, inside=new_inside)
+
     await _store_alerts(session, alerts)
     return len(alerts)

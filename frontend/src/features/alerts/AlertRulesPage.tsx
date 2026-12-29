@@ -8,6 +8,7 @@ import {
   alertTypeLabel,
   defaultRuleForm,
   formatCooldown,
+  isGeofenceAlertType,
   ruleScopeLabel,
   thresholdKey,
   thresholdSummary,
@@ -20,10 +21,17 @@ import {
   deleteAlertRule,
   fetchActiveVehicles,
   fetchAlertRules,
+  fetchGeofences,
   updateAlertRule,
 } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
-import type { AlertRulePayload, AlertRuleRead, Page, Vehicle } from "@/types/api";
+import type {
+  AlertRulePayload,
+  AlertRuleRead,
+  GeofenceRead,
+  Page,
+  Vehicle,
+} from "@/types/api";
 
 const PAGE_SIZE = 25;
 
@@ -60,6 +68,7 @@ function payloadFrom(form: RuleFormValues): AlertRulePayload | string {
     alert_type: form.alertType,
     severity: form.severity,
     vehicle_id: form.vehicleId || null,
+    geofence_ids: isGeofenceAlertType(form.alertType) ? form.geofenceIds : [],
     threshold,
     cooldown_seconds: cooldown,
     is_active: form.isActive,
@@ -70,6 +79,7 @@ export function AlertRulesPage() {
   const permissions = useAuthStore((state) => state.permissions);
   const canManage = permissions.includes("alerts.manage");
   const canReadVehicles = permissions.includes("vehicles.read");
+  const canReadGeofences = permissions.includes("geofences.read");
 
   const [page, setPage] = useState(1);
   const [list, setList] = useState<Page<AlertRuleRead> | null>(null);
@@ -77,6 +87,7 @@ export function AlertRulesPage() {
   const [listError, setListError] = useState<string | null>(null);
   const [listNonce, setListNonce] = useState(0);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [geofences, setGeofences] = useState<GeofenceRead[]>([]);
 
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
@@ -141,6 +152,25 @@ export function AlertRulesPage() {
     };
   }, [canReadVehicles]);
 
+  useEffect(() => {
+    if (!canReadGeofences) {
+      return;
+    }
+    let cancelled = false;
+    fetchGeofences()
+      .then((result) => {
+        if (!cancelled) {
+          setGeofences(result.items);
+        }
+      })
+      .catch(() => {
+        // Geofence options are optional; the rule form still allows all geofences.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadGeofences]);
+
   const items = list?.items ?? [];
   const selectedRule = items.find((rule) => rule.id === selectedRuleId) ?? null;
 
@@ -163,6 +193,7 @@ export function AlertRulesPage() {
       alertType: rule.alert_type,
       severity: rule.severity,
       vehicleId: rule.vehicle_id ?? "",
+      geofenceIds: rule.geofence_ids,
       thresholdValue: thresholdValue(rule),
       cooldownSeconds: String(rule.cooldown_seconds),
       isActive: rule.is_active,
@@ -185,6 +216,9 @@ export function AlertRulesPage() {
       const next = { ...current, ...patch };
       if (patch.alertType && patch.alertType !== current.alertType) {
         next.thresholdValue = defaultRuleForm(patch.alertType).thresholdValue;
+        if (!isGeofenceAlertType(patch.alertType)) {
+          next.geofenceIds = [];
+        }
       }
       return next;
     });
@@ -427,6 +461,7 @@ export function AlertRulesPage() {
           isEdit={editingRuleId !== null}
           form={form}
           vehicles={vehicles}
+          geofences={geofences}
           canManage={canManage}
           saving={saving}
           error={formError}

@@ -1,44 +1,49 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import { Download, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import {
   fetchDailyReport,
   fetchDeviceHealthReport,
   fetchDistanceReport,
+  createReportExport,
+  downloadReportExport,
   fetchFleetUtilizationReport,
+  fetchGeofences,
   fetchIdleReport,
   fetchOfflineVehiclesReport,
   fetchOverspeedReport,
 } from "@/services/api";
+import { useAuthStore } from "@/stores/auth";
 import type {
   DailyMovementRow,
   DeviceHealthRow,
   DistanceRow,
   FleetUtilizationRow,
+  GeofenceRead,
   IdleRow,
   OfflineVehicleRow,
   OverspeedRow,
 } from "@/types/api";
-import { formatDateTime } from "@/utils/format";
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function weekAgoIso(): string {
-  const date = new Date();
-  date.setDate(date.getDate() - 7);
-  return date.toISOString().slice(0, 10);
-}
+import { formatDateTime, todayIso, weekAgoIso } from "@/utils/format";
 
 const INPUT_CLASS = "rounded-lg border border-slate-300 px-3 py-2 text-sm";
 
 export function ReportsPage() {
+  const permissions = useAuthStore((state) => state.permissions);
+  const canExport = permissions.includes("reports.export") && permissions.includes("reports.read");
+  const canReadGeofences = permissions.includes("geofences.read");
+
   const [startDate, setStartDate] = useState(weekAgoIso());
   const [endDate, setEndDate] = useState(todayIso());
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [geofences, setGeofences] = useState<GeofenceRead[]>([]);
+  const [geofenceId, setGeofenceId] = useState("");
+  const [geofenceFormat, setGeofenceFormat] = useState<"csv" | "json">("csv");
+  const [exportingGeofence, setExportingGeofence] = useState(false);
 
   const [utilization, setUtilization] = useState<FleetUtilizationRow | null>(null);
   const [distance, setDistance] = useState<DistanceRow[]>([]);
@@ -75,10 +80,58 @@ export function ReportsPage() {
     }
   };
 
+  const handleExport = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const exportJob = await createReportExport({
+        report_type: "fleet-utilization",
+        format: "csv",
+        start_date: startDate,
+        end_date: endDate,
+      });
+      if (exportJob.download_url) {
+        await downloadReportExport(exportJob.id, `fleet-utilization.${exportJob.format}`);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not export report.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleGeofenceExport = async () => {
+    setExportingGeofence(true);
+    setError(null);
+    try {
+      const exportJob = await createReportExport({
+        report_type: "geofence",
+        format: geofenceFormat,
+        start_date: startDate,
+        end_date: endDate,
+        geofence_id: geofenceId || undefined,
+      });
+      if (exportJob.download_url) {
+        await downloadReportExport(exportJob.id, `geofence.${exportJob.format}`);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not export geofence events.");
+    } finally {
+      setExportingGeofence(false);
+    }
+  };
+
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!canExport || !canReadGeofences) return;
+    fetchGeofences()
+      .then((result) => setGeofences(result.items))
+      .catch(() => setError("Could not load geofences."));
+  }, [canExport, canReadGeofences]);
 
   return (
     <AppShell>
@@ -101,6 +154,14 @@ export function ReportsPage() {
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             Run reports
           </button>
+          <button
+            type="button"
+            onClick={() => void handleExport()}
+            disabled={exporting}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+          >
+            Export CSV
+          </button>
         </div>
 
         {error ? (
@@ -108,6 +169,56 @@ export function ReportsPage() {
             <TriangleAlert size={14} />
             {error}
           </p>
+        ) : null}
+
+        {canExport ? (
+          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="mr-auto">
+                <h2 className="text-sm font-semibold text-slate-800">Export geofence events</h2>
+                <p className="text-xs text-slate-500">
+                  Uses the date range above. Leave geofence empty to export all geofences.
+                </p>
+              </div>
+              {canReadGeofences ? (
+                <label className="text-xs font-medium text-slate-700">
+                  Geofence
+                  <select
+                    value={geofenceId}
+                    onChange={(e) => setGeofenceId(e.target.value)}
+                    className={`${INPUT_CLASS} mt-1 block`}
+                  >
+                    <option value="">All geofences</option>
+                    {geofences.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label className="text-xs font-medium text-slate-700">
+                Format
+                <select
+                  value={geofenceFormat}
+                  onChange={(e) => setGeofenceFormat(e.target.value as "csv" | "json")}
+                  className={`${INPUT_CLASS} mt-1 block`}
+                >
+                  <option value="csv">CSV</option>
+                  <option value="json">JSON</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleGeofenceExport()}
+                disabled={exportingGeofence}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Download size={14} />
+                {exportingGeofence ? "Exporting..." : "Export geofence"}
+              </button>
+            </div>
+          </section>
         ) : null}
 
         {utilization ? (

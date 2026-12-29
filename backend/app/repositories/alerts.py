@@ -9,11 +9,18 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.alerts import Alert, AlertRule, Notification, NotificationDeliveryLog
+from app.models.alerts import (
+    Alert,
+    AlertRule,
+    AlertRuleGeofence,
+    Notification,
+    NotificationDeliveryLog,
+)
 from app.models.fleet import DeviceAssignment, GpsDevice, Vehicle
+from app.models.geofences import Geofence
 from app.models.tracking import CurrentPosition
 
 
@@ -134,6 +141,94 @@ async def list_active_rules_for_type(
     return list(rows)
 
 
+async def get_existing_geofence_ids(
+    session: AsyncSession, *, tenant_id: uuid.UUID, geofence_ids: list[uuid.UUID]
+) -> set[uuid.UUID]:
+    if not geofence_ids:
+        return set()
+    rows = await session.scalars(
+        select(Geofence.id).where(
+            Geofence.tenant_id == tenant_id,
+            Geofence.id.in_(geofence_ids),
+            Geofence.deleted_at.is_(None),
+        )
+    )
+    return set(rows)
+
+
+async def count_rules_using_geofence(
+    session: AsyncSession, *, tenant_id: uuid.UUID, geofence_id: uuid.UUID
+) -> int:
+    count = await session.scalar(
+        select(func.count())
+        .select_from(AlertRuleGeofence)
+        .join(
+            AlertRule,
+            (AlertRule.tenant_id == AlertRuleGeofence.tenant_id)
+            & (AlertRule.id == AlertRuleGeofence.rule_id),
+        )
+        .where(
+            AlertRuleGeofence.tenant_id == tenant_id,
+            AlertRuleGeofence.geofence_id == geofence_id,
+            AlertRule.deleted_at.is_(None),
+        )
+    )
+    return int(count or 0)
+
+
+async def get_rule_geofences(
+    session: AsyncSession, *, tenant_id: uuid.UUID, rule_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[uuid.UUID, str, bool, bool]]]:
+    """Return {rule_id: [(geofence_id, name, is_active, is_deleted), ...]} for scoped rules."""
+    if not rule_ids:
+        return {}
+    rows = await session.execute(
+        select(
+            AlertRuleGeofence.rule_id,
+            Geofence.id,
+            Geofence.name,
+            Geofence.is_active,
+            Geofence.deleted_at.is_not(None),
+        )
+        .join(
+            Geofence,
+            (Geofence.tenant_id == AlertRuleGeofence.tenant_id)
+            & (Geofence.id == AlertRuleGeofence.geofence_id),
+        )
+        .where(
+            AlertRuleGeofence.tenant_id == tenant_id,
+            AlertRuleGeofence.rule_id.in_(rule_ids),
+        )
+        .order_by(Geofence.name.asc(), Geofence.id.asc())
+    )
+    result: dict[uuid.UUID, list[tuple[uuid.UUID, str, bool, bool]]] = {}
+    for rule_id, geofence_id, name, is_active, is_deleted in rows.all():
+        result.setdefault(rule_id, []).append((geofence_id, name, is_active, is_deleted))
+    return result
+
+
+async def replace_rule_geofences(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    rule_id: uuid.UUID,
+    geofence_ids: list[uuid.UUID],
+) -> None:
+    await session.execute(
+        delete(AlertRuleGeofence).where(
+            AlertRuleGeofence.tenant_id == tenant_id,
+            AlertRuleGeofence.rule_id == rule_id,
+        )
+    )
+    await session.flush()
+    for geofence_id in geofence_ids:
+        session.add(
+            AlertRuleGeofence(
+                tenant_id=tenant_id, rule_id=rule_id, geofence_id=geofence_id
+            )
+        )
+
+
 async def has_alert_since(
     session: AsyncSession,
     *,
@@ -141,17 +236,17 @@ async def has_alert_since(
     rule_id: uuid.UUID,
     vehicle_id: uuid.UUID,
     since: datetime,
+    geofence_id: uuid.UUID | None = None,
 ) -> bool:
-    alert_id = await session.scalar(
-        select(Alert.id)
-        .where(
-            Alert.tenant_id == tenant_id,
-            Alert.rule_id == rule_id,
-            Alert.vehicle_id == vehicle_id,
-            Alert.occurred_at >= since,
-        )
-        .limit(1)
-    )
+    conditions = [
+        Alert.tenant_id == tenant_id,
+        Alert.rule_id == rule_id,
+        Alert.vehicle_id == vehicle_id,
+        Alert.occurred_at >= since,
+    ]
+    if geofence_id is not None:
+        conditions.append(Alert.details["geofence_id"].astext == str(geofence_id))
+    alert_id = await session.scalar(select(Alert.id).where(*conditions).limit(1))
     return alert_id is not None
 
 
@@ -278,6 +373,7 @@ async def list_alerts(
     tenant_id: uuid.UUID,
     status: str | None,
     alert_type: str | None,
+    alert_types: list[str] | None,
     vehicle_id: uuid.UUID | None,
     from_time: datetime | None,
     to_time: datetime | None,
@@ -289,6 +385,8 @@ async def list_alerts(
         conditions.append(Alert.status == status)
     if alert_type is not None:
         conditions.append(Alert.alert_type == alert_type)
+    if alert_types is not None:
+        conditions.append(Alert.alert_type.in_(alert_types))
     if vehicle_id is not None:
         conditions.append(Alert.vehicle_id == vehicle_id)
     if from_time is not None:

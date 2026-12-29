@@ -22,9 +22,11 @@ import type {
   DeviceHealthRow,
   DistanceRow,
   FleetUtilizationRow,
+  GeofenceRead,
   IdleRow,
   OfflineVehicleRow,
   OverspeedRow,
+  ReportExportRead,
   Page,
   RoleRead,
   TripDetailRead,
@@ -594,4 +596,99 @@ export function trackingWebSocketUrl(): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const path = configured.startsWith("/") ? configured : `/${configured}`;
   return `${protocol}//${window.location.host}${path}`;
+}
+
+export interface ReportExportCreatePayload {
+  report_type: string;
+  format?: "csv" | "json";
+  start_date?: string;
+  end_date?: string;
+  vehicle_id?: string;
+  geofence_id?: string;
+}
+
+export function createReportExport(payload: ReportExportCreatePayload): Promise<ReportExportRead> {
+  return apiRequest<ReportExportRead>("/reports/export", { method: "POST", body: payload });
+}
+
+export async function downloadReportExport(exportId: string, filename: string): Promise<void> {
+  const token = getAccessToken();
+  const response = await fetch(`${API_BASE}/reports/exports/${exportId}/download`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, "request_failed", "Could not download export.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
+export interface GeofenceCreatePayload {
+  name: string;
+  description?: string | null;
+  shape_type: "circle" | "polygon";
+  center_latitude?: number | null;
+  center_longitude?: number | null;
+  radius_m?: number | null;
+  polygon?: number[][] | null;
+  vehicle_id?: string | null;
+  is_active?: boolean;
+}
+
+export interface GeofenceEventsListParams {
+  status?: string;
+  vehicleId?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchGeofences(): Promise<Page<GeofenceRead>> {
+  return apiRequest<Page<GeofenceRead>>("/geofences");
+}
+
+export function fetchGeofenceEvents({
+  status,
+  vehicleId,
+  from,
+  to,
+  page = 1,
+  pageSize = 25,
+}: GeofenceEventsListParams = {}): Promise<Page<AlertRead>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (status) {
+    params.set("status", status);
+  }
+  if (vehicleId) {
+    params.set("vehicle_id", vehicleId);
+  }
+  if (from) {
+    params.set("from", from);
+  }
+  if (to) {
+    params.set("to", to);
+  }
+  return apiRequest<Page<AlertRead>>(`/geofences/events?${params.toString()}`);
+}
+
+export function createGeofence(payload: GeofenceCreatePayload): Promise<GeofenceRead> {
+  return apiRequest<GeofenceRead>("/geofences", { method: "POST", body: payload });
+}
+
+export function updateGeofence(geofenceId: string, payload: GeofenceCreatePayload): Promise<GeofenceRead> {
+  return apiRequest<GeofenceRead>(`/geofences/${geofenceId}`, { method: "PATCH", body: payload });
+}
+
+export function deleteGeofence(geofenceId: string): Promise<void> {
+  return apiRequest<void>(`/geofences/${geofenceId}`, { method: "DELETE" });
 }

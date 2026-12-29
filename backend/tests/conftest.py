@@ -35,10 +35,11 @@ get_settings.cache_clear()
 OWNER_DSN = _base.test_database_url_migrations.replace("postgresql+psycopg://", "postgresql://", 1)
 
 TRUNCATE_TABLES = (
-    "notification_delivery_logs, notifications, alerts, alert_rules, audit_logs, "
+    "notification_delivery_logs, notifications, alerts, alert_rule_geofences, alert_rules, audit_logs, "
     "security_events, login_history, refresh_tokens, "
     "trip_events, trip_points, trips, current_positions, positions, "
     "device_health, device_assignments, gps_devices, vehicles, "
+    "geofence_states, geofences, report_exports, report_schedules, "
     "company_settings, memberships, companies, users"
 )
 

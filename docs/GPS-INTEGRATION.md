@@ -101,7 +101,13 @@ Integration rules:
   `ignition_off`, `power_disconnect`, `emergency` and `device_online` rules run inside
   the ingestion transaction for newer fixes of an assigned device (savepoint isolates
   alert failures). Ignition and power alerts compare the new fix with the previous
-  stored state; the first fix never alerts. `offline` and `unusual_stoppage` rules run in `app/workers/alert_worker.py`
+  stored state; the first fix never alerts. `geofence_entry` and `geofence_exit` alerts
+  run inside the ingestion transaction for newer fixes of an assigned device: the fix
+  is checked against each active geofence in Python (great-circle distance for circles,
+  ray casting for polygons) and compared with the last known state per vehicle and
+  geofence in `geofence_states`. A state change creates an alert for each active rule of
+  the matching type, with the rule cooldown. A first fix inside a geofence creates an
+  entry alert. `offline` and `unusual_stoppage` rules run in `app/workers/alert_worker.py`
   (run with `.venv/Scripts/python -m app.workers.alert_worker`; default scan every 60 s)
   in one tenant-RLS transaction per active company. Offline uses
   `gps_devices.last_communication_at`; stoppage uses `current_positions.stopped_since`.
@@ -109,7 +115,7 @@ Integration rules:
   writes delivery logs for pending records. See section 10 and [API.md](API.md) section 10.
 
 Still pending: reconnect backfill, device health snapshots, event processing, REST event
-report, geofence alert evaluation, real notification providers,
+report, real notification providers,
 Redis live fan-out (the browser WebSocket gateway currently polls the database),
 partition maintenance worker.
 None of this has been run against a real Traccar server (Traccar is not installed
@@ -243,13 +249,19 @@ Traccar trip reports are still for reconciliation only, not the primary trip sto
 
 ## 9. Geofence processing
 
-- Geofence shapes are stored in PostGIS geometry. Entry/exit checks use spatial
-  `ST_Contains`/`ST_DWithin` against the previous known state per vehicle+geofence.
-- Only active assignments are evaluated. First known position inside a geofence creates no
-  entry alert unless a previous outside state exists (avoid startup false alarms).
-- Duplicate events are prevented by unique `(geofence_id, vehicle_id, occurred_at, event_type)`
-  and a per-vehicle/geofence state cache in Redis.
-- Hysteresis/dwell settings can reduce boundary flicker (Phase 2 tuning).
+- Geofences do not use PostGIS. Circles store `center_latitude`, `center_longitude` and
+  `radius_m`; polygons store a JSONB array of `[latitude, longitude]` pairs.
+- Shape validation runs in the API schema. Inside checks run in Python during position
+  ingestion (`app/services/geofence_service.py`): great-circle distance (haversine) for
+  circles and ray casting for polygons.
+- The last known inside/outside state per vehicle and geofence is stored in
+  `geofence_states`. A first fix inside a geofence creates an entry alert.
+- Geofences apply to all vehicles when `vehicle_id` is null, or to one vehicle when set.
+  Inactive and deleted geofences are skipped.
+- Entry and exit alerts are normal `alerts` rows with `alert_type` `geofence_entry` or
+  `geofence_exit`, and `details` holding `geofence_id` and `geofence_name`. They follow
+  the same rule and cooldown logic as other alerts and are listed by
+  `GET /api/v1/geofences/events`.
 
 ## 10. Alert evaluation summary
 
@@ -258,7 +270,7 @@ Traccar trip reports are still for reconciliation only, not the primary trip sto
 | Overspeed | Position speed above rule threshold, with cooldown per vehicle |
 | Vehicle offline | No valid fix for the offline threshold |
 | Ignition ON/OFF | Ignition state transition from positions/events |
-| Geofence entry/exit | PostGIS state change |
+| Geofence entry/exit | Python inside check shows a vehicle entered or left an active geofence |
 | Power disconnection | External power false / power-cut event from device |
 | Device connection restored | Device back online after an offline episode |
 | Emergency button | Device SOS event (kept separate from customer rules) |
@@ -270,8 +282,8 @@ showing `delivered`.
 Implemented now: per-company rules (`alert_rules`) and alerts (`alerts`) with tenant RLS,
 rule CRUD, alert list/detail/acknowledge/resolve and `/alerts/{id}/notifications`
 through `/api/v1/alerts`. Automatic evaluation runs for `overspeed`, `ignition_on`,
-`ignition_off`, `power_disconnect`, `emergency` and `device_online` during position
-ingestion, and for `offline` and `unusual_stoppage` in the periodic
+`ignition_off`, `power_disconnect`, `emergency`, `device_online`, `geofence_entry` and
+`geofence_exit` during position ingestion, and for `offline` and `unusual_stoppage` in the periodic
 `app.workers.alert_worker` (default 60 s). Cooldown is
 per rule and vehicle. Offline alerts use `gps_devices.last_communication_at`; stoppage
 alerts use `current_positions.stopped_since`; devices without an active vehicle
@@ -279,8 +291,8 @@ assignment are skipped. Offline evaluation also marks `current_positions.status 
 'offline'`; a new fix clears it. New alerts for subscribed vehicles are sent as `alert`
 messages on `/ws/tracking`. Each new alert creates pending notification records;
 `app.workers.notification_worker` writes delivery logs (`in_app` succeeds, email/SMS/
-WhatsApp fail until a provider is configured). Geofence alert evaluation and real notification providers are still pending (see
-[API.md](API.md) section 10).
+WhatsApp fail until a provider is configured). Real notification providers are still
+pending (see [API.md](API.md) section 10).
 
 ## 11. Testing with simulated GPS data
 

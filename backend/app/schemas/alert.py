@@ -60,6 +60,7 @@ class AlertRuleCreate(BaseModel):
     alert_type: str = Field(max_length=30)
     severity: str = Field(default="medium", max_length=20)
     vehicle_id: uuid.UUID | None = None
+    geofence_ids: list[uuid.UUID] | None = None
     threshold: dict[str, Any] = Field(default_factory=dict)
     cooldown_seconds: int = Field(default=0, ge=0, le=MAX_COOLDOWN_SECONDS)
     is_active: bool = True
@@ -76,6 +77,7 @@ class AlertRuleUpdate(BaseModel):
     alert_type: str | None = Field(default=None, max_length=30)
     severity: str | None = Field(default=None, max_length=20)
     vehicle_id: uuid.UUID | None = None
+    geofence_ids: list[uuid.UUID] | None = None
     threshold: dict[str, Any] | None = None
     cooldown_seconds: int | None = Field(default=None, ge=0, le=MAX_COOLDOWN_SECONDS)
     is_active: bool | None = None
@@ -109,6 +111,10 @@ class AlertRuleRead(BaseModel):
     severity: str
     vehicle_id: uuid.UUID | None
     vehicle_registration_number: str | None
+    geofence_ids: list[uuid.UUID]
+    geofence_names: list[str]
+    inactive_geofence_ids: list[uuid.UUID]
+    deleted_geofence_ids: list[uuid.UUID]
     threshold: dict[str, Any]
     cooldown_seconds: int
     is_active: bool

@@ -1,4 +1,4 @@
-import { ShieldCheck, XCircle } from "lucide-react";
+import { ShieldCheck, TriangleAlert, XCircle } from "lucide-react";
 
 import { DetailRow, IdValue } from "@/components/DetailFields";
 import {
@@ -7,12 +7,14 @@ import {
   THRESHOLD_CONFIG,
   alertTypeLabel,
   formatCooldown,
+  geofenceScopeLabel,
+  isGeofenceAlertType,
   ruleScopeLabel,
   thresholdSummary,
   type RuleFormValues,
 } from "@/features/alerts/presentation";
 import { severityClass } from "@/features/tracking/presentation";
-import type { AlertRuleRead, Vehicle } from "@/types/api";
+import type { AlertRuleRead, GeofenceRead, Vehicle } from "@/types/api";
 import { formatDateTime, shortId } from "@/utils/format";
 
 interface AlertRulePanelProps {
@@ -21,6 +23,7 @@ interface AlertRulePanelProps {
   isEdit: boolean;
   form: RuleFormValues | null;
   vehicles: Vehicle[];
+  geofences: GeofenceRead[];
   canManage: boolean;
   saving: boolean;
   error: string | null;
@@ -41,6 +44,7 @@ export function AlertRulePanel({
   isEdit,
   form,
   vehicles,
+  geofences,
   canManage,
   saving,
   error,
@@ -54,8 +58,19 @@ export function AlertRulePanel({
     const vehicleOptions = [...vehicles].sort((left, right) =>
       left.registration_number.localeCompare(right.registration_number),
     );
+    const geofenceOptions = [...geofences].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+    const toggleGeofence = (geofenceId: string) => {
+      onChange({
+        geofenceIds: form.geofenceIds.includes(geofenceId)
+          ? form.geofenceIds.filter((id) => id !== geofenceId)
+          : [...form.geofenceIds, geofenceId],
+      });
+    };
     const missingVehicle =
       form.vehicleId !== "" && !vehicles.some((vehicle) => vehicle.id === form.vehicleId);
+    const deletedGeofenceCount = isEdit && rule ? rule.deleted_geofence_ids.length : 0;
 
     return (
       <section className="flex min-h-0 flex-1 flex-col bg-slate-50">
@@ -181,8 +196,8 @@ export function AlertRulePanel({
                     className={INPUT_CLASS}
                   />
                   <span className="mt-1 block font-normal text-[11px] text-slate-500">
-                    Time before the same rule can alert again for the same vehicle. 0 means no
-                    cooldown.
+                    Time before the same rule can alert again for the same vehicle (and geofence
+                    for geofence rules). 0 means no cooldown.
                   </span>
                 </label>
 
@@ -196,6 +211,55 @@ export function AlertRulePanel({
                   Rule is active
                 </label>
               </div>
+
+              {isGeofenceAlertType(form.alertType) ? (
+                <fieldset className="rounded-lg border border-slate-200 p-3">
+                  <legend className="px-1 text-xs font-medium text-slate-700">
+                    Geofences
+                  </legend>
+                  <p className="text-[11px] text-slate-500">
+                    Leave all unchecked to apply this rule to all geofences.
+                  </p>
+                  {deletedGeofenceCount > 0 ? (
+                    <p
+                      role="alert"
+                      className="mt-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                    >
+                      <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+                      <span>
+                        {deletedGeofenceCount === 1
+                          ? "This rule still points at 1 deleted geofence."
+                          : `This rule still points at ${deletedGeofenceCount} deleted geofences.`}{" "}
+                        Saving will clear the deleted scope.{" "}
+                        {form.geofenceIds.length === 0
+                          ? "No geofences are selected above, so the rule will apply to all geofences after you save."
+                          : "The geofences selected above stay in the rule."}
+                      </span>
+                    </p>
+                  ) : null}
+                  {geofenceOptions.length === 0 ? (
+                    <p className="mt-2 text-xs text-slate-500">No geofences available.</p>
+                  ) : (
+                    <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                      {geofenceOptions.map((geofence) => (
+                        <label
+                          key={geofence.id}
+                          className="flex items-center gap-2 text-xs text-slate-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={form.geofenceIds.includes(geofence.id)}
+                            onChange={() => toggleGeofence(geofence.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-brand-500 focus:ring-brand-100"
+                          />
+                          {geofence.name}
+                          {geofence.is_active ? "" : " (inactive)"}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </fieldset>
+              ) : null}
             </div>
 
             {error ? (
@@ -280,6 +344,9 @@ export function AlertRulePanel({
               <h3 className="text-sm font-semibold text-slate-800">Rule details</h3>
               <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
                 <DetailRow label="Vehicle">{ruleScopeLabel(rule)}</DetailRow>
+                {isGeofenceAlertType(rule.alert_type) ? (
+                  <DetailRow label="Geofences">{geofenceScopeLabel(rule)}</DetailRow>
+                ) : null}
                 <DetailRow label="Threshold">{thresholdSummary(rule)}</DetailRow>
                 <DetailRow label="Cooldown">{formatCooldown(rule.cooldown_seconds)}</DetailRow>
                 <DetailRow label="Created">{formatDateTime(rule.created_at)}</DetailRow>

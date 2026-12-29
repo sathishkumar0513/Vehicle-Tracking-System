@@ -7,6 +7,7 @@ import { AlertsPage } from "@/features/alerts/AlertsPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
 import { DriversPage } from "@/features/drivers/DriversPage";
+import { GeofencesPage } from "@/features/geofences/GeofencesPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { LiveMapPage } from "@/features/tracking/LiveMapPage";
 import { TripsPage } from "@/features/trips/TripsPage";
@@ -63,6 +64,7 @@ function AuthenticatedApp() {
   const canReadCompany = can("company.read");
   const canReadTrips = can("trips.read");
   const canReadAlerts = can("alerts.read");
+  const canReadGeofences = can("geofences.read");
   const home =
     [
       { allowed: canTrack, path: "/live" },
@@ -124,6 +126,10 @@ function AuthenticatedApp() {
         <Route
           path="/alerts/rules"
           element={canReadAlerts ? <AlertRulesPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/geofences"
+          element={canReadGeofences ? <GeofencesPage /> : <Navigate to={home} replace />}
         />
         <Route path="*" element={<Navigate to={home} replace />} />
       </Routes>

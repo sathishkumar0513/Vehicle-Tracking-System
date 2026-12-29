@@ -46,6 +46,7 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
   const canReadReports = permissions.includes("reports.read");
   const canReadTrips = permissions.includes("trips.read");
   const canReadAlerts = permissions.includes("alerts.read");
+  const canReadGeofences = permissions.includes("geofences.read");
   const canReadUsers = permissions.includes("users.read");
   const canReadCompany = permissions.includes("company.read");
 
@@ -115,6 +116,12 @@ export function AppShell({ children, statusSlot }: AppShellProps) {
               <NavLink to="/users" className={navLinkClass}>
                 <Users size={14} />
                 Users
+              </NavLink>
+            ) : null}
+            {canReadGeofences ? (
+              <NavLink to="/geofences" className={navLinkClass}>
+                <MapPin size={14} />
+                Geofences
               </NavLink>
             ) : null}
             {canReadCompany ? (

@@ -223,11 +223,53 @@ Tracking behaviour implemented now:
 | PATCH | `/drivers/{id}` | Implemented | Update driver. |
 | DELETE | `/drivers/{id}` | Implemented | Archive driver (soft delete). |
 | POST | `/drivers/{id}/assign` | Pending | Assign driver to vehicle. |
-| GET | `/geofences` | Pending | List geofences. |
-| POST | `/geofences` | Pending | Create circular or polygon geofence. |
-| PATCH | `/geofences/{id}` | Pending | Update shape or assignment. |
-| DELETE | `/geofences/{id}` | Pending | Soft delete. |
-| GET | `/geofences/{id}/events` | Pending | Entry/exit history. |
+| GET | `/geofences` | Implemented | List geofences (optional `vehicle_id`, pagination). |
+| POST | `/geofences` | Implemented | Create circular or polygon geofence. |
+| GET | `/geofences/{id}` | Implemented | Geofence detail. |
+| PATCH | `/geofences/{id}` | Implemented | Update shape, name, assignment or active flag. |
+| DELETE | `/geofences/{id}` | Implemented | Soft delete (sets `deleted_at` and `is_active` false). Returns 409 `geofence_in_use` when an alert rule still uses it. |
+| GET | `/geofences/events` | Implemented | List geofence entry/exit alerts. |
+
+Geofence behaviour implemented now:
+- Routes need `geofences.read` (GET) or `geofences.manage` (POST, PATCH, DELETE).
+  Unknown, other-company and deleted geofences return 404 `not_found`.
+- `shape_type` is `circle` or `polygon`. Circle needs `center_latitude`,
+  `center_longitude` and `radius_m` (greater than 0). Polygon needs `polygon` as a JSON
+  array of at least 3 `[latitude, longitude]` pairs. Invalid shapes or a wrong
+  `shape_type` return 422 `validation_error`. The columns for the other shape may be
+  empty.
+- `vehicle_id` is optional (`null` = all vehicles). An unknown, other-company or deleted
+  vehicle ID returns 404 `not_found`. `GET /geofences` with `vehicle_id` returns
+  geofences for that vehicle plus global geofences (`vehicle_id` null). Newest
+  `created_at` first; response is `{items, total, page, page_size}`.
+- `POST /geofences` returns 201 with `{id, name, description, shape_type,
+  center_latitude, center_longitude, radius_m, polygon, vehicle_id, is_active,
+  created_at, updated_at}`. PATCH updates only the fields sent. Description and
+  `vehicle_id` cannot be cleared back to null by PATCH.
+- `GET /geofences/events` lists only `geofence_entry` and `geofence_exit` alerts, with the
+  same item fields as `GET /alerts`. Filters: `status` (`open`, `acknowledged`,
+  `resolved`), `vehicle_id`, `from`/`to` on `occurred_at` (inclusive; naive datetimes are
+  UTC), `page` (default 1) and `page_size` (default 25, max 100). Newest `occurred_at`
+  first. An invalid status returns 400 `invalid_status`; `to` not later than `from`
+  returns 400 `invalid_time_range`; an unknown or other-company vehicle returns 404
+  `not_found`; bad paging returns 422. Response is `{items, total, page, page_size}`.
+- Entry and exit alerts are created during position ingestion. When a fix changes the
+  vehicle's inside/outside state for a geofence, an alert is created for each active
+  rule of the matching type (`geofence_entry` or `geofence_exit`) that applies to the
+  vehicle. The rule cooldown applies per rule, vehicle and geofence. The last known state is stored
+  per vehicle and geofence in `geofence_states`. A first fix inside a geofence creates an
+  entry alert. Inactive geofences and deleted geofences are skipped.
+- Alert rule scope and geofence state: a scoped rule keeps its geofences when one is set
+  inactive. Rule reads list it in `inactive_geofence_ids`, and the UI marks it as inactive.
+  The rule creates no alerts for an inactive geofence until the geofence is active again.
+  `DELETE /geofences/{id}` returns 409 `geofence_in_use` when a non-deleted alert rule
+  still uses the geofence. Remove it from the rule before deleting the geofence. This
+  prevents a scoped rule from pointing at a deleted geofence or becoming unscoped. If a
+  stored scope still points at a soft-deleted geofence, rule reads list it in
+  `deleted_geofence_ids`, and evaluation skips it; a rule whose stored scope has only
+  deleted geofences matches no geofences.
+- Shape checks run in Python: great-circle distance for circles and ray casting for
+  polygons.
 
 Trip behaviour implemented now:
 - Both trip routes need `trips.read`. Every company role has it. A platform admin has only
@@ -351,22 +393,38 @@ Alert behaviour implemented now:
     (its stored status was `offline`) reports a new fix, or the position explicitly reports
     an online/restored state; the alert is created on position ingestion with the fix as
     `position_id` and the ongoing trip when one exists.
-  - Pending: evaluation for `geofence_entry` and `geofence_exit`; geofence scope on rules;
-    device online status updates; notification templates, real email, SMS
+  - Automatic evaluation now also covers `geofence_entry` and `geofence_exit` when a
+    vehicle enters or leaves an active geofence (see section 9). A rule with
+    `geofence_ids` set only alerts for those geofences; an empty scope applies to all
+    geofences.
+  - Pending: device online status updates; notification templates, real email, SMS
     and WhatsApp providers, in-app read state and `vehicle_status` WebSocket messages.
 - Permissions: `alerts.read` (every company role) allows listing and reading alerts and
   rules. `alerts.manage` (Company Admin, Fleet Manager) allows rule create/update/delete
   and alert acknowledge/resolve. A platform admin has neither permission and gets 403
   `forbidden`. Cross-company and unknown IDs return 404 `not_found`.
 - Alert rule fields: `{id, name, description, alert_type, severity, vehicle_id,
-  vehicle_registration_number, threshold, cooldown_seconds, is_active, created_by,
-  updated_by, created_at, updated_at}`. `alert_type` is one of `overspeed`, `offline`,
+  vehicle_registration_number, geofence_ids, geofence_names, inactive_geofence_ids,
+  deleted_geofence_ids, threshold, cooldown_seconds, is_active, created_by, updated_by,
+  created_at, updated_at}`. `alert_type` is one of `overspeed`, `offline`,
   `ignition_on`, `ignition_off`, `geofence_entry`, `geofence_exit`, `power_disconnect`,
   `device_online`, `emergency`, `unusual_stoppage`. `severity` is `low`, `medium`,
   `high` or `critical` (default `medium`). Invalid enum values or field shapes return 422.
 - Rule scope: `vehicle_id: null` applies to all vehicles; a vehicle ID limits the rule to
   that vehicle. Unknown, other-company or archived vehicles return 404 (filtering lists
   by an archived vehicle ID is allowed and keeps its rules visible).
+- Geofence scope: `geofence_ids` is an optional list of geofence IDs. It applies only to
+  `geofence_entry` and `geofence_exit` rules; other rule types with a non-empty list
+  return 400 `invalid_geofence_scope`. An empty list or `null` means all geofences.
+  Unknown, other-company and deleted geofences return 404 `not_found`. Duplicate IDs are
+  removed. The response returns `geofence_ids` and `geofence_names` (sorted by geofence
+  name). `inactive_geofence_ids` lists the scoped geofences that are set inactive; they
+  stay in the scope and make no alerts while inactive. Deleted geofences are omitted from
+  `geofence_ids` and `geofence_names`, and are listed in `deleted_geofence_ids`. On PATCH,
+  `geofence_ids` replaces the list, `null` or `[]` clears the scope, and changing the type away from geofence
+  entry/exit while a scope is set returns 400 `invalid_geofence_scope`. The scope is saved
+  in `alert_rule_geofences`. Deleting a geofence that a non-deleted rule still uses
+  returns 409 `geofence_in_use`.
 - Rule thresholds: `overspeed` needs `speed_kmh` (greater than 0, at most 300); `offline`
   needs `offline_minutes` (1 to 10080); `unusual_stoppage` needs `stoppage_minutes`
   (1 to 10080). Other rule types accept no threshold keys. Other values, extra keys or
@@ -400,7 +458,7 @@ Alert behaviour implemented now:
   works on an `open` or `acknowledged` alert: it sets status `resolved`, `resolved_by`
   and `resolved_at`, and keeps existing acknowledgement fields. Any other state returns
   409 `invalid_alert_state` with the current status in `details.status`.
-- Pending: geofence scope on rules, `driver_id` on alerts and reminders.
+- Pending: `driver_id` on alerts and reminders.
 
 ## 11. Reports
 
@@ -416,12 +474,15 @@ Alert behaviour implemented now:
 | GET | `/reports/offline-vehicles` | Offline vehicles report. |
 | GET | `/reports/device-health` | Device health report. |
 | GET | `/reports/fleet-utilization` | Fleet utilization report. |
-| POST | `/reports/export` | Queue PDF/Excel export (`report_type`, `format`, filters). |
+| POST | `/reports/export` | Create CSV/JSON export (`report_type`, `format`, filters). |
 | GET | `/reports/exports/{id}` | Export status and scoped download link. |
 | GET/POST/PATCH/DELETE | `/reports/schedules` | Scheduled reports. |
 
-All report queries are tenant-scoped and date-bounded. Exports use short-lived signed links
-and verify tenant ownership on download.
+All report queries are tenant-scoped and date-bounded. Export files expire after one day.
+Download checks tenant ownership.
+Export `report_type` values: `daily`, `trips`, `distance`, `idle`, `overspeed`, `geofence`,
+`offline-vehicles`, `device-health`, `fleet-utilization`. `format` is `csv` or `json`.
+Filters are `start_date`, `end_date`, `vehicle_id` and `geofence_id` (geofence report only).
 
 ## 12. Subscription (SaaS)
 

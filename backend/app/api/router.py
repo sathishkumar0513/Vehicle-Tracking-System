@@ -8,6 +8,7 @@ from app.api import (
     companies,
     devices,
     drivers,
+    geofences,
     health,
     reports,
     roles,
@@ -25,6 +26,7 @@ api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(vehicles.router)
 api_router.include_router(drivers.router)
+api_router.include_router(geofences.router)
 api_router.include_router(reports.router)
 api_router.include_router(devices.router)
 api_router.include_router(tracking.router)
