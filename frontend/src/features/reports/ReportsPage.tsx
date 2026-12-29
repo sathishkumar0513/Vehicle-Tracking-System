@@ -8,7 +8,6 @@ import {
   fetchDistanceReport,
   createReportExport,
   downloadReportExport,
-  fetchReportExport,
   retryReportExport,
   fetchFleetUtilizationReport,
   fetchReportExports,
@@ -112,24 +111,13 @@ export function ReportsPage() {
     }
   };
 
-  const waitForExport = async (initial: ReportExportRead): Promise<ReportExportRead> => {
-    let job = initial;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (job.status === "completed" || job.status === "failed") return job;
-      await new Promise((resolve) => window.setTimeout(resolve, 200));
-      job = await fetchReportExport(job.id);
-    }
-    return job;
-  };
-
   const handleRetryExport = async (job: ReportExportRead) => {
     setRetryingExportId(job.id);
     setError(null);
     try {
       const retried = await retryReportExport(job.id);
-      const finished = await waitForExport(retried);
-      if (finished.status === "failed") {
-        setError(finished.error || "Could not retry export.");
+      if (retried.status === "failed") {
+        setError(retried.error || "Could not retry export.");
       }
       await loadRecentExports();
     } catch (caught) {
@@ -149,11 +137,10 @@ export function ReportsPage() {
         start_date: startDate,
         end_date: endDate,
       });
-      const finished = await waitForExport(exportJob);
-      if (finished.status === "failed") {
-        setError(finished.error || "Could not export report.");
-      } else if (finished.download_url) {
-        await downloadReportExport(finished.id, `fleet-utilization.${finished.format}`);
+      if (exportJob.status === "failed") {
+        setError(exportJob.error || "Could not export report.");
+      } else if (exportJob.download_url) {
+        await downloadReportExport(exportJob.id, `fleet-utilization.${exportJob.format}`);
       }
       await loadRecentExports();
     } catch (caught) {
@@ -175,11 +162,10 @@ export function ReportsPage() {
         geofence_id: geofenceId || undefined,
         vehicle_id: vehicleId || undefined,
       });
-      const finished = await waitForExport(exportJob);
-      if (finished.status === "failed") {
-        setError(finished.error || "Could not export geofence events.");
-      } else if (finished.download_url) {
-        await downloadReportExport(finished.id, `geofence.${finished.format}`);
+      if (exportJob.status === "failed") {
+        setError(exportJob.error || "Could not export geofence events.");
+      } else if (exportJob.download_url) {
+        await downloadReportExport(exportJob.id, `geofence.${exportJob.format}`);
       }
       await loadRecentExports();
     } catch (caught) {

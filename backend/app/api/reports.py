@@ -6,13 +6,13 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Principal, ensure_tenant, require_permission
-from app.core.db import get_db
+from app.core.db import apply_db_context, get_db
 from app.models.reports import ReportExport, ReportSchedule
 from app.schemas.report import (
     DailyMovementRow,
@@ -184,7 +184,6 @@ def _export_to_read(export: ReportExport, *, now: datetime | None = None) -> Rep
 @router.post("/reports/export", response_model=ReportExportRead, status_code=201)
 async def create_report_export(
     payload: ReportExportCreate,
-    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_permission("reports.export")),
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
@@ -211,9 +210,10 @@ async def create_report_export(
     await session.flush()
     await session.commit()
 
-    background_tasks.add_task(
-        report_export_service.run_export, export.id, tenant_id
-    )
+    # Generate the file in this request so the caller gets the final status.
+    await report_export_service.run_export(export.id, tenant_id)
+    await apply_db_context(session, tenant_id=tenant_id, user_id=principal.user_id)
+    export = await session.get(ReportExport, export.id)
     return _export_to_read(export)
 
 
@@ -254,7 +254,6 @@ async def get_report_export(
 @router.post("/reports/exports/{export_id}/retry", response_model=ReportExportRead)
 async def retry_report_export(
     export_id: uuid.UUID,
-    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_permission("reports.export")),
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
@@ -279,7 +278,9 @@ async def retry_report_export(
     export.expires_at = None
     await session.commit()
 
-    background_tasks.add_task(report_export_service.run_export, export.id, tenant_id)
+    await report_export_service.run_export(export.id, tenant_id)
+    await apply_db_context(session, tenant_id=tenant_id, user_id=principal.user_id)
+    export = await session.get(ReportExport, export.id)
     return _export_to_read(export)
 
 
