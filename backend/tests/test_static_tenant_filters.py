@@ -1,8 +1,9 @@
-"""Static guard: tenant-scoped calls must pass tenant_id."""
+"""Static guard: tenant-scoped calls and raw SQL must include tenant_id."""
 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
@@ -14,7 +15,6 @@ def _module_name(path: Path) -> str:
 
 
 def _scoped_functions() -> dict[tuple[str, str], int | None]:
-    """Map (module, function name) to the positional index of tenant_id."""
     scoped: dict[tuple[str, str], int | None] = {}
     for path in APP_DIR.rglob("*.py"):
         module = _module_name(path)
@@ -26,14 +26,12 @@ def _scoped_functions() -> dict[tuple[str, str], int | None]:
                 kwonly = list(args.kwonlyargs)
                 defaults = list(args.defaults)
                 kw_defaults = list(args.kw_defaults)
-                # tenant_id in positional parameters
                 for index, arg in enumerate(positional):
                     if arg.arg == "tenant_id":
                         default_for = positional[-len(defaults):] if defaults else []
                         has_default = arg in default_for
                         if not has_default:
                             scoped[(module, node.name)] = index
-                # tenant_id in keyword-only parameters
                 for index, arg in enumerate(kwonly):
                     if arg.arg == "tenant_id":
                         has_default = index < len(kw_defaults) and kw_defaults[index] is not None
@@ -43,7 +41,6 @@ def _scoped_functions() -> dict[tuple[str, str], int | None]:
 
 
 def _import_map(tree: ast.Module) -> dict[str, tuple[str, str | None]]:
-    """Map a local name to (module, imported name or None for a module)."""
     result: dict[str, tuple[str, str | None]] = {}
     for node in tree.body:
         if isinstance(node, ast.Import):
@@ -71,7 +68,6 @@ def _resolve_call(node: ast.Call, imports: dict[str, tuple[str, str | None]]) ->
             return None
         module, imported = entry
         if imported is not None:
-            # Attribute on an imported function is not a module call.
             return None
         return module, node.func.attr
     return None
@@ -80,6 +76,7 @@ def _resolve_call(node: ast.Call, imports: dict[str, tuple[str, str | None]]) ->
 def test_tenant_scoped_calls_pass_tenant_id():
     scoped = _scoped_functions()
     missing: list[str] = []
+
     for path in APP_DIR.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         imports = _import_map(tree)
@@ -92,4 +89,28 @@ def test_tenant_scoped_calls_pass_tenant_id():
                     has_positional = tenant_index is not None and len(node.args) > tenant_index
                     if not (has_keyword or has_positional):
                         missing.append(f"{path}:{node.lineno} {resolved[1]}()")
+
+    # Raw SQL strings in services and repositories must include tenant_id
+    # when they read or write a tenant-scoped table.
+    for path in list((APP_DIR / "services").rglob("*.py")) + list((APP_DIR / "repositories").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func_name = None
+            if isinstance(node.func, ast.Name):
+                func_name = node.func.id
+            elif isinstance(node.func, ast.Attribute):
+                func_name = node.func.attr
+            if func_name not in {"text", "execute"}:
+                continue
+            for arg in list(node.args) + [kw.value for kw in node.keywords]:
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    sql = arg.value
+                    if re.search(r"\b(SELECT|INSERT|UPDATE|DELETE)\b", sql, re.I) and re.search(r"\bFROM\b", sql, re.I):
+                        match = re.search(r"\bFROM\s+([A-Za-z_][\w]*)", sql, re.I)
+                        if match and not match.group(1).lower().startswith("app_"):
+                            if not re.search(r"tenant_id", sql, re.I):
+                                missing.append(f"{path}:{node.lineno} raw SQL missing tenant_id")
+
     assert not missing, "Missing tenant_id in calls:\n" + "\n".join(missing)
