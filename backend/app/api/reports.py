@@ -197,6 +197,7 @@ async def create_report_export(
     recent_count = await session.scalar(
         select(func.count()).select_from(ReportExport).where(
             ReportExport.tenant_id == tenant_id,
+            ReportExport.status == "completed",
             ReportExport.created_at >= datetime.now(timezone.utc) - timedelta(days=1),
         )
     )

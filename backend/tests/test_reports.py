@@ -545,32 +545,91 @@ async def test_export_rate_limit_and_quota_are_per_tenant(client, platform_admin
         session_b = await login_ok(client, "export-rate-b@co.in")
         headers_b = bearer(session_b["access_token"])
 
-        first = await client.post(
-            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
-        )
+        today = date.today()
+        start = (today - timedelta(days=7)).isoformat()
+        end = today.isoformat()
+        payload = {"report_type": "distance", "format": "json", "start_date": start, "end_date": end}
+
+        first = await client.post("/api/v1/reports/export", json=payload, headers=headers_a)
         assert first.status_code == 201, first.text
 
-        limited = await client.post(
-            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
-        )
+        limited = await client.post("/api/v1/reports/export", json=payload, headers=headers_a)
         assert limited.status_code == 429, limited.text
 
-        other_tenant = await client.post(
-            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_b
-        )
+        other_tenant = await client.post("/api/v1/reports/export", json=payload, headers=headers_b)
         assert other_tenant.status_code == 201, other_tenant.text
 
         # Quota: second successful export for tenant A is allowed, third is blocked.
         export_limiter.reset()
-        third = await client.post(
-            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
-        )
+        today = date.today()
+        start = (today - timedelta(days=7)).isoformat()
+        end = today.isoformat()
+        payload = {"report_type": "distance", "format": "json", "start_date": start, "end_date": end}
+
+        third = await client.post("/api/v1/reports/export", json=payload, headers=headers_a)
         assert third.status_code == 201, third.text
 
-        quota_blocked = await client.post(
-            "/api/v1/reports/export", json={"report_type": "distance", "format": "json"}, headers=headers_a
-        )
+        quota_blocked = await client.post("/api/v1/reports/export", json=payload, headers=headers_a)
         assert quota_blocked.status_code == 429, quota_blocked.text
+    finally:
+        settings.report_export_rate_limit_per_minute = original_rate
+        settings.report_export_quota_per_day = original_quota
+        export_limiter.reset()
+
+
+async def test_export_quota_counts_only_completed_exports(client, platform_admin):
+    from app.core.config import get_settings
+    from app.core.rate_limit import export_limiter
+
+    settings = get_settings()
+    original_rate = settings.report_export_rate_limit_per_minute
+    original_quota = settings.report_export_quota_per_day
+    settings.report_export_rate_limit_per_minute = 100
+    settings.report_export_quota_per_day = 1
+    export_limiter.reset()
+
+    try:
+        company = await create_company_with_admin(
+            client, platform_admin["access_token"], name="Export Failed Quota", admin_email="export-failed-quota@co.in"
+        )
+        tenant_id = company["id"]
+
+        with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+            row = conn.execute(
+                "SELECT id FROM users WHERE email = %s", ("export-failed-quota@co.in",)
+            ).fetchone()
+        requested_by = row[0]
+
+        # Insert a failed export row directly so it must not count toward the quota.
+        with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO report_exports (id, tenant_id, requested_by, report_type, format, "
+                "parameters, status, created_at) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, now())",
+                (
+                    uuid.uuid4(),
+                    uuid.UUID(tenant_id),
+                    requested_by,
+                    "distance",
+                    "json",
+                    "{}",
+                    "failed",
+                ),
+            )
+
+        session = await login_ok(client, "export-failed-quota@co.in")
+        headers = bearer(session["access_token"])
+
+        today = date.today()
+        start = (today - timedelta(days=7)).isoformat()
+        end = today.isoformat()
+        payload = {"report_type": "distance", "format": "json", "start_date": start, "end_date": end}
+
+        first = await client.post("/api/v1/reports/export", json=payload, headers=headers)
+        assert first.status_code == 201, first.text
+        assert first.json()["status"] == "completed", first.text
+
+        blocked = await client.post("/api/v1/reports/export", json=payload, headers=headers)
+        assert blocked.status_code == 429, blocked.text
     finally:
         settings.report_export_rate_limit_per_minute = original_rate
         settings.report_export_quota_per_day = original_quota
