@@ -219,7 +219,7 @@ async def set_company_status(
 
 
 async def get_or_create_settings(session: AsyncSession, tenant_id: uuid.UUID) -> CompanySetting:
-    settings = await repo.get_settings(session, tenant_id)
+    settings = await repo.get_company_settings(session, tenant_id=tenant_id)
     if settings is None:
         settings = CompanySetting(tenant_id=tenant_id)
         session.add(settings)
@@ -234,7 +234,7 @@ async def update_settings(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> CompanySetting:
-    settings = await get_or_create_settings(session, tenant_id)
+    settings = await get_or_create_settings(session, tenant_id=tenant_id)
     before = _settings_snapshot(settings)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(settings, field, value)

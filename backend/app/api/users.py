@@ -27,7 +27,7 @@ async def list_users(
     session: AsyncSession = Depends(get_db),
 ) -> list[CompanyUserRead]:
     tenant_id = ensure_tenant(principal)
-    return await user_service.list_company_users(session, tenant_id)
+    return await user_service.list_company_users(session, tenant_id=tenant_id)
 
 
 @router.post("/invite", response_model=CompanyUserRead, status_code=status.HTTP_201_CREATED)

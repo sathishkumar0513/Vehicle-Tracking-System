@@ -107,7 +107,7 @@ async def get_company_settings(
     session: AsyncSession = Depends(get_db),
 ) -> CompanySettingsRead:
     tenant_id = ensure_tenant(principal)
-    return await company_service.get_or_create_settings(session, tenant_id)  # type: ignore[return-value]
+    return await company_service.get_or_create_settings(session, tenant_id=tenant_id)  # type: ignore[return-value]
 
 
 @router.patch("/company/settings", response_model=CompanySettingsRead)
@@ -119,5 +119,5 @@ async def update_company_settings(
 ) -> CompanySettingsRead:
     tenant_id = ensure_tenant(principal)
     return await company_service.update_settings(  # type: ignore[return-value]
-        session, tenant_id, payload, principal.user_id, meta
+        session, tenant_id=tenant_id, payload=payload, actor_user_id=principal.user_id, meta=meta
     )

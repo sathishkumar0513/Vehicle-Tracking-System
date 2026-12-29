@@ -47,7 +47,7 @@ async def list_companies(session: AsyncSession) -> list[Company]:
     return list(result)
 
 
-async def get_settings(session: AsyncSession, tenant_id: uuid.UUID) -> CompanySetting | None:
+async def get_company_settings(session: AsyncSession, tenant_id: uuid.UUID) -> CompanySetting | None:
     return await session.scalar(select(CompanySetting).where(CompanySetting.tenant_id == tenant_id))
 
 
@@ -140,7 +140,7 @@ async def get_tenant_membership(
 
 
 async def count_active_company_admins(
-    session: AsyncSession, tenant_id: uuid.UUID, *, exclude_user_id: uuid.UUID | None = None
+    session: AsyncSession, *, tenant_id: uuid.UUID, exclude_user_id: uuid.UUID | None = None
 ) -> int:
     query = (
         select(func.count())

@@ -67,7 +67,7 @@ async def me(
 ) -> MeResponse:
     return await auth_service.get_me(
         session,
-        principal.user_id,
-        principal.tenant_id,
-        sorted(principal.permissions),
+        user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        permissions=sorted(principal.permissions),
     )

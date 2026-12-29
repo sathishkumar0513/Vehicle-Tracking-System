@@ -80,7 +80,7 @@ async def create_geofence(
     session: AsyncSession = Depends(get_db),
 ) -> GeofenceRead:
     tenant_id = ensure_tenant(principal)
-    await _ensure_vehicle(session, tenant_id, payload.vehicle_id)
+    await _ensure_vehicle(session, tenant_id=tenant_id, vehicle_id=payload.vehicle_id)
     geofence = await geofence_service.create_geofence(
         session, tenant_id=tenant_id, payload=payload, created_by=principal.user_id
     )
@@ -113,7 +113,7 @@ async def update_geofence(
     geofence = await geofence_service.get_geofence(session, tenant_id=tenant_id, geofence_id=geofence_id)
     if geofence is None:
         raise api_error(404, "not_found", "Geofence not found.")
-    await _ensure_vehicle(session, tenant_id, payload.vehicle_id)
+    await _ensure_vehicle(session, tenant_id=tenant_id, vehicle_id=payload.vehicle_id)
     await geofence_service.update_geofence(session, geofence=geofence, payload=payload)
     await session.commit()
     return GeofenceRead.model_validate(geofence)

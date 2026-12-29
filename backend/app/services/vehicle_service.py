@@ -145,7 +145,7 @@ async def create_vehicle(
 ) -> VehicleRead:
     category = await _category_or_400(session, payload.category)
     existing = await repo.get_vehicle_by_registration(
-        session, tenant_id, payload.registration_number
+        session, tenant_id=tenant_id, registration_number=payload.registration_number
     )
     if existing is not None:
         raise api_error(
@@ -224,7 +224,7 @@ async def update_vehicle(
         new_registration = changes.pop("registration_number")
         if new_registration != vehicle.registration_number:
             conflict = await repo.get_vehicle_by_registration(
-                session, tenant_id, new_registration, exclude_vehicle_id=vehicle.id
+                session, tenant_id=tenant_id, registration_number=new_registration, exclude_vehicle_id=vehicle.id
             )
             if conflict is not None:
                 raise api_error(

@@ -73,9 +73,9 @@ async def get_vehicle_with_category(
 
 async def get_vehicle_by_registration(
     session: AsyncSession,
+    *,
     tenant_id: uuid.UUID,
     registration_number: str,
-    *,
     exclude_vehicle_id: uuid.UUID | None = None,
 ) -> Vehicle | None:
     query = select(Vehicle).where(

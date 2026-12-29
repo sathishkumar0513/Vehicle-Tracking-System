@@ -34,7 +34,7 @@ def _to_read(membership: Membership, user: User, role: Role) -> CompanyUserRead:
 
 
 async def list_company_users(session: AsyncSession, tenant_id: uuid.UUID) -> list[CompanyUserRead]:
-    rows = await repo.get_tenant_memberships(session, tenant_id)
+    rows = await repo.get_tenant_memberships(session, tenant_id=tenant_id)
     return [_to_read(membership, user, role) for membership, user, role in rows]
 
 
@@ -72,7 +72,7 @@ async def invite_user(
         if not user.is_active or user.deleted_at is not None:
             raise api_error(409, "user_inactive", "A user with this email is inactive.")
         existing = await repo.get_tenant_membership(
-            session, tenant_id, user.id, include_removed=True
+            session, tenant_id=tenant_id, user_id=user.id, include_removed=True
         )
         if existing is not None:
             raise api_error(409, "already_member", "This user already belongs to the company.")
@@ -135,7 +135,7 @@ async def update_user(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> CompanyUserRead:
-    row = await repo.get_tenant_membership(session, tenant_id, target_user_id)
+    row = await repo.get_tenant_membership(session, tenant_id=tenant_id, user_id=target_user_id)
     if row is None:
         raise api_error(404, "not_found", "User not found in this company.")
     membership, user, role = row
@@ -154,8 +154,7 @@ async def update_user(
             raise api_error(400, "invalid_role", "This role cannot be assigned to a company user.")
         if new_role_code != role.code:
             if role.code == ROLE_COMPANY_ADMIN and membership.status == "active":
-                other_admins = await repo.count_active_company_admins(
-                    session, tenant_id, exclude_user_id=user.id
+                other_admins = await repo.count_active_company_admins(session, tenant_id=tenant_id, exclude_user_id=user.id
                 )
                 if other_admins == 0:
                     raise api_error(
@@ -177,8 +176,7 @@ async def update_user(
                 and role.code == ROLE_COMPANY_ADMIN
                 and membership.status == "active"
             ):
-                other_admins = await repo.count_active_company_admins(
-                    session, tenant_id, exclude_user_id=user.id
+                other_admins = await repo.count_active_company_admins(session, tenant_id=tenant_id, exclude_user_id=user.id
                 )
                 if other_admins == 0:
                     raise api_error(
@@ -226,7 +224,7 @@ async def remove_user(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> None:
-    row = await repo.get_tenant_membership(session, tenant_id, target_user_id)
+    row = await repo.get_tenant_membership(session, tenant_id=tenant_id, user_id=target_user_id)
     if row is None:
         raise api_error(404, "not_found", "User not found in this company.")
     membership, user, role = row
@@ -235,8 +233,7 @@ async def remove_user(
         raise api_error(400, "cannot_remove_self", "You cannot remove your own membership.")
 
     if role.code == ROLE_COMPANY_ADMIN and membership.status == "active":
-        other_admins = await repo.count_active_company_admins(
-            session, tenant_id, exclude_user_id=user.id
+        other_admins = await repo.count_active_company_admins(session, tenant_id=tenant_id, exclude_user_id=user.id
         )
         if other_admins == 0:
             raise api_error(

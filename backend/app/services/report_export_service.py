@@ -173,7 +173,7 @@ async def generate_export(session: AsyncSession, export: ReportExport) -> Report
         if len(rows) > max_rows:
             raise ValueError(f"export exceeds {max_rows} rows")
         ext = "json" if export.format == "json" else "csv"
-        file_path = export_file_path(tenant_id, export.id, ext)
+        file_path = export_file_path(tenant_id=tenant_id, export_id=export.id, fmt=ext)
         if export.format == "json":
             with file_path.open("w", encoding="utf-8") as output:
                 json.dump(rows, output, default=str, indent=2)
