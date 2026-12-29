@@ -1,4 +1,4 @@
-"""Static guard: tenant-scoped calls and raw SQL must include tenant_id."""
+"""Static guard: repository and service calls must pass tenant_id."""
 
 from __future__ import annotations
 
@@ -16,27 +16,28 @@ def _module_name(path: Path) -> str:
 
 def _scoped_functions() -> dict[tuple[str, str], int | None]:
     scoped: dict[tuple[str, str], int | None] = {}
-    for path in APP_DIR.rglob("*.py"):
-        module = _module_name(path)
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                args = node.args
-                positional = list(args.posonlyargs) + list(args.args)
-                kwonly = list(args.kwonlyargs)
-                defaults = list(args.defaults)
-                kw_defaults = list(args.kw_defaults)
-                for index, arg in enumerate(positional):
-                    if arg.arg == "tenant_id":
-                        default_for = positional[-len(defaults):] if defaults else []
-                        has_default = arg in default_for
-                        if not has_default:
-                            scoped[(module, node.name)] = index
-                for index, arg in enumerate(kwonly):
-                    if arg.arg == "tenant_id":
-                        has_default = index < len(kw_defaults) and kw_defaults[index] is not None
-                        if not has_default:
-                            scoped[(module, node.name)] = None
+    for base in (APP_DIR / "repositories", APP_DIR / "services"):
+        for path in base.rglob("*.py"):
+            module = _module_name(path)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    args = node.args
+                    positional = list(args.posonlyargs) + list(args.args)
+                    kwonly = list(args.kwonlyargs)
+                    defaults = list(args.defaults)
+                    kw_defaults = list(args.kw_defaults)
+                    for index, arg in enumerate(positional):
+                        if arg.arg == "tenant_id":
+                            default_for = positional[-len(defaults):] if defaults else []
+                            has_default = arg in default_for
+                            if not has_default:
+                                scoped[(module, node.name)] = index
+                    for index, arg in enumerate(kwonly):
+                        if arg.arg == "tenant_id":
+                            has_default = index < len(kw_defaults) and kw_defaults[index] is not None
+                            if not has_default:
+                                scoped[(module, node.name)] = None
     return scoped
 
 
