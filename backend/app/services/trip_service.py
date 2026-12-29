@@ -442,7 +442,7 @@ async def list_trips(
     )
 
 
-async def get_trip_detail(session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID | None = None) -> TripDetailRead:
+async def get_trip_detail(session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID) -> TripDetailRead:
     row = await repo.get_trip_with_vehicle(session, trip_id=trip_id, tenant_id=tenant_id)
     if row is None:
         raise api_error(404, "not_found", "Trip not found.")

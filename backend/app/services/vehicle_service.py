@@ -125,7 +125,7 @@ async def list_vehicles(
     return Page(items=items, total=total, page=page, page_size=page_size)
 
 
-async def get_vehicle(session: AsyncSession, vehicle_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None) -> VehicleRead:
+async def get_vehicle(session: AsyncSession, vehicle_id: uuid.UUID, *, tenant_id: uuid.UUID) -> VehicleRead:
     row = await repo.get_vehicle_with_category(session, vehicle_id, tenant_id=tenant_id)
     if row is None:
         raise api_error(404, "not_found", "Vehicle not found.")

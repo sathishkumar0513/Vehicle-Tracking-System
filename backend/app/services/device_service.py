@@ -131,7 +131,7 @@ async def list_devices(
     return Page(items=items, total=total, page=page, page_size=page_size)
 
 
-async def get_device(session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None) -> DeviceRead:
+async def get_device(session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID) -> DeviceRead:
     device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
@@ -431,7 +431,7 @@ async def unassign_device(
 
 
 async def list_assignments(
-    session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None
+    session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID
 ) -> list[DeviceAssignmentRead]:
     device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
@@ -454,7 +454,7 @@ async def list_assignments(
     ]
 
 
-async def get_health(session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None) -> DeviceHealthResponse:
+async def get_health(session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID) -> DeviceHealthResponse:
     device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
