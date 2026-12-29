@@ -149,7 +149,7 @@ async def register_device(
     meta: RequestMeta,
     traccar_client: TraccarClient | None = None,
 ) -> DeviceRead:
-    existing = await repo.get_device_by_imei(session, payload.imei)
+    existing = await repo.get_device_by_imei(session, payload.imei, tenant_id=tenant_id)
     if existing is not None:
         raise api_error(
             409, "imei_exists", "A GPS device with this IMEI is already registered."

@@ -149,9 +149,16 @@ async def get_device(
 
 
 async def get_device_by_imei(
-    session: AsyncSession, imei: str, *, exclude_device_id: uuid.UUID | None = None
+    session: AsyncSession,
+    imei: str,
+    *,
+    tenant_id: uuid.UUID | None = None,
+    exclude_device_id: uuid.UUID | None = None,
 ) -> GpsDevice | None:
-    query = select(GpsDevice).where(GpsDevice.imei == imei, GpsDevice.deleted_at.is_(None))
+    conditions = [GpsDevice.imei == imei, GpsDevice.deleted_at.is_(None)]
+    if tenant_id is not None:
+        conditions.append(GpsDevice.tenant_id == tenant_id)
+    query = select(GpsDevice).where(*conditions)
     if exclude_device_id is not None:
         query = query.where(GpsDevice.id != exclude_device_id)
     return await session.scalar(query)
