@@ -11,7 +11,7 @@ from app.permissions.catalog import (
     PERMISSION_DEFINITIONS,
     ROLE_PERMISSION_CODES,
 )
-from tests.db_utils import app_connection, app_dsn, fetch_all, fetch_one
+from tests.db_utils import app_connection, app_dsn, fetch_all, fetch_one, owner_dsn
 from tests.helpers import bearer, create_company_with_admin, create_vehicle, login_ok, register_device
 
 
@@ -360,3 +360,74 @@ async def test_fleet_tables_use_strict_tenant_rls(client, platform_admin):
     assert fetch_one("SELECT status FROM vehicles WHERE id = %s", (uuid.UUID(vehicle_b["id"]),)) == ("active",)
     assert fetch_one("SELECT status FROM gps_devices WHERE id = %s", (uuid.UUID(device_b["id"]),)) == ("active",)
     assert fetch_one("SELECT count(*) FROM device_assignments") == (0,)
+
+
+async def test_fleet_tracking_and_report_rls_isolation(client, platform_admin):
+    company_a, company_b, session_a, session_b = await _two_companies(client, platform_admin)
+    a_id, b_id = uuid.UUID(company_a["id"]), uuid.UUID(company_b["id"])
+    user_a_id = uuid.UUID(session_a["user"]["id"])
+
+    vehicle_a_id, vehicle_b_id = uuid.uuid4(), uuid.uuid4()
+    device_a_id, device_b_id = uuid.uuid4(), uuid.uuid4()
+    trip_a_id, trip_b_id = uuid.uuid4(), uuid.uuid4()
+    alert_a_id, alert_b_id = uuid.uuid4(), uuid.uuid4()
+    export_a_id, export_b_id = uuid.uuid4(), uuid.uuid4()
+
+    category_id = fetch_one("SELECT id FROM vehicle_categories LIMIT 1")[0]
+
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        for tenant_id, vehicle_id, device_id in (
+            (a_id, vehicle_a_id, device_a_id),
+            (b_id, vehicle_b_id, device_b_id),
+        ):
+            conn.execute(
+                "INSERT INTO vehicles (id, tenant_id, registration_number, category_id, status) "
+                "VALUES (%s, %s, %s, %s, 'active')",
+                (vehicle_id, tenant_id, f"V{str(tenant_id)[:8]}", category_id),
+            )
+            conn.execute(
+                "INSERT INTO gps_devices (id, tenant_id, imei, protocol, status) "
+                "VALUES (%s, %s, %s, 'gt06', 'active')",
+                (device_id, tenant_id, "123456789012345" if tenant_id == a_id else "123456789012346"),
+            )
+            conn.execute(
+                "INSERT INTO device_assignments (id, tenant_id, device_id, vehicle_id, assigned_at, assigned_by) "
+                "VALUES (%s, %s, %s, %s, now(), %s)",
+                (uuid.uuid4(), tenant_id, device_id, vehicle_id, user_a_id),
+            )
+            conn.execute(
+                "INSERT INTO trips (id, tenant_id, vehicle_id, device_id, status, start_time, distance_km) "
+                "VALUES (%s, %s, %s, %s, 'completed', now(), 1.0)",
+                (trip_a_id if tenant_id == a_id else trip_b_id, tenant_id, vehicle_id, device_id),
+            )
+            conn.execute(
+                "INSERT INTO positions (id, tenant_id, device_id, vehicle_id, traccar_position_id, fix_time, latitude, longitude) "
+                "VALUES (%s, %s, %s, %s, %s, now(), 1.0, 1.0)",
+                (uuid.uuid4(), tenant_id, device_id, vehicle_id, int(uuid.uuid4().int % 1000000000)),
+            )
+            conn.execute(
+                "INSERT INTO alerts (id, tenant_id, vehicle_id, alert_type, severity, status, occurred_at, message) "
+                "VALUES (%s, %s, %s, 'overspeed', 'high', 'open', now(), 'test')",
+                (alert_a_id if tenant_id == a_id else alert_b_id, tenant_id, vehicle_id),
+            )
+            conn.execute(
+                "INSERT INTO report_exports (id, tenant_id, report_type, format, status) "
+                "VALUES (%s, %s, 'daily', 'csv', 'completed')",
+                (export_a_id if tenant_id == a_id else export_b_id, tenant_id),
+            )
+
+    with app_connection(tenant_id=a_id, user_id=user_a_id) as conn:
+        assert [r[0] for r in conn.execute("SELECT id FROM vehicles").fetchall()] == [vehicle_a_id]
+        assert [r[0] for r in conn.execute("SELECT id FROM gps_devices").fetchall()] == [device_a_id]
+        assert [r[0] for r in conn.execute("SELECT id FROM trips").fetchall()] == [trip_a_id]
+        assert [r[0] for r in conn.execute("SELECT id FROM alerts").fetchall()] == [alert_a_id]
+        assert [r[0] for r in conn.execute("SELECT id FROM report_exports").fetchall()] == [export_a_id]
+        positions = [r[0] for r in conn.execute("SELECT vehicle_id FROM positions").fetchall()]
+        assert positions == [vehicle_a_id]
+        # Cross-tenant writes affect zero rows.
+        assert conn.execute("UPDATE vehicles SET status='x' WHERE id = %s", (vehicle_b_id,)).rowcount == 0
+        assert conn.execute("DELETE FROM alerts WHERE id = %s", (alert_b_id,)).rowcount == 0
+
+    # Tenant B's data is unchanged.
+    assert fetch_one("SELECT status FROM vehicles WHERE id = %s", (vehicle_b_id,)) == ("active",)
+    assert fetch_one("SELECT count(*) FROM alerts WHERE id = %s", (alert_b_id,)) == (1,)
