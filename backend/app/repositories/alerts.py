@@ -142,38 +142,53 @@ async def list_active_rules_for_type(
 
 
 async def get_existing_geofence_ids(
-    session: AsyncSession, *, tenant_id: uuid.UUID, geofence_ids: list[uuid.UUID]
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    geofence_ids: list[uuid.UUID],
+    for_update: bool = False,
 ) -> set[uuid.UUID]:
     if not geofence_ids:
         return set()
-    rows = await session.scalars(
-        select(Geofence.id).where(
-            Geofence.tenant_id == tenant_id,
-            Geofence.id.in_(geofence_ids),
-            Geofence.deleted_at.is_(None),
-        )
+    stmt = select(Geofence.id).where(
+        Geofence.tenant_id == tenant_id,
+        Geofence.id.in_(geofence_ids),
+        Geofence.deleted_at.is_(None),
     )
+    if for_update:
+        stmt = stmt.with_for_update()
+    rows = await session.scalars(stmt)
     return set(rows)
 
 
 async def count_rules_using_geofence(
     session: AsyncSession, *, tenant_id: uuid.UUID, geofence_id: uuid.UUID
 ) -> int:
-    count = await session.scalar(
-        select(func.count())
-        .select_from(AlertRuleGeofence)
+    names = await list_rule_names_using_geofence(
+        session, tenant_id=tenant_id, geofence_id=geofence_id
+    )
+    return len(names)
+
+
+async def list_rule_names_using_geofence(
+    session: AsyncSession, *, tenant_id: uuid.UUID, geofence_id: uuid.UUID
+) -> list[str]:
+    rows = await session.execute(
+        select(AlertRule.name)
         .join(
-            AlertRule,
-            (AlertRule.tenant_id == AlertRuleGeofence.tenant_id)
-            & (AlertRule.id == AlertRuleGeofence.rule_id),
+            AlertRuleGeofence,
+            (AlertRuleGeofence.tenant_id == AlertRule.tenant_id)
+            & (AlertRuleGeofence.rule_id == AlertRule.id),
         )
         .where(
+            AlertRule.tenant_id == tenant_id,
+            AlertRule.deleted_at.is_(None),
             AlertRuleGeofence.tenant_id == tenant_id,
             AlertRuleGeofence.geofence_id == geofence_id,
-            AlertRule.deleted_at.is_(None),
         )
+        .order_by(AlertRule.name.asc(), AlertRule.id.asc())
     )
-    return int(count or 0)
+    return [str(name) for name in rows.scalars().all()]
 
 
 async def get_rule_geofences(

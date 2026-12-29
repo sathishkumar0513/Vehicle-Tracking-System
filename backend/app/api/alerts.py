@@ -57,13 +57,15 @@ async def create_alert_rule(
     meta: RequestMeta = Depends(get_meta),
 ) -> AlertRuleRead:
     tenant_id = ensure_tenant(principal)
-    return await alert_service.create_rule(
+    result = await alert_service.create_rule(
         session,
         payload,
         tenant_id=tenant_id,
         actor_user_id=principal.user_id,
         meta=meta,
     )
+    await session.commit()
+    return result
 
 
 @router.get("/rules/{rule_id}", response_model=AlertRuleRead)
@@ -85,7 +87,7 @@ async def update_alert_rule(
     meta: RequestMeta = Depends(get_meta),
 ) -> AlertRuleRead:
     tenant_id = ensure_tenant(principal)
-    return await alert_service.update_rule(
+    result = await alert_service.update_rule(
         session,
         rule_id,
         payload,
@@ -93,6 +95,8 @@ async def update_alert_rule(
         actor_user_id=principal.user_id,
         meta=meta,
     )
+    await session.commit()
+    return result
 
 
 @router.delete("/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -110,6 +114,7 @@ async def delete_alert_rule(
         actor_user_id=principal.user_id,
         meta=meta,
     )
+    await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

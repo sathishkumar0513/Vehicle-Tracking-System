@@ -126,7 +126,9 @@ async def delete_geofence(
     session: AsyncSession = Depends(get_db),
 ) -> Response:
     tenant_id = ensure_tenant(principal)
-    geofence = await geofence_service.get_geofence(session, tenant_id=tenant_id, geofence_id=geofence_id)
+    geofence = await geofence_service.get_geofence(
+        session, tenant_id=tenant_id, geofence_id=geofence_id, for_update=True
+    )
     if geofence is None:
         raise api_error(404, "not_found", "Geofence not found.")
     await geofence_service.delete_geofence(session, geofence=geofence)

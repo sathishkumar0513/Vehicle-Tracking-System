@@ -137,7 +137,7 @@ async def _validate_geofence_scope(
             )
         return []
     existing = await repo.get_existing_geofence_ids(
-        session, tenant_id=tenant_id, geofence_ids=requested
+        session, tenant_id=tenant_id, geofence_ids=requested, for_update=True
     )
     if len(existing) != len(requested):
         raise api_error(404, "not_found", "Geofence not found.")
@@ -506,7 +506,11 @@ async def delete_rule(
     scope = await repo.get_rule_geofences(
         session, tenant_id=tenant_id, rule_ids=[rule.id]
     )
-    before = _rule_snapshot(rule, _rule_geofence_ids(scope.get(rule.id, [])))
+    geofence_ids = _rule_geofence_ids(scope.get(rule.id, []))
+    await repo.get_existing_geofence_ids(
+        session, tenant_id=tenant_id, geofence_ids=geofence_ids, for_update=True
+    )
+    before = _rule_snapshot(rule, geofence_ids)
     now = datetime.now(timezone.utc)
     rule.deleted_at = now
     rule.is_active = False

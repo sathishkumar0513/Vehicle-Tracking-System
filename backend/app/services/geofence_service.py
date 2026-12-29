@@ -55,8 +55,20 @@ async def list_geofences(
     return list((await session.execute(stmt)).scalars().all())
 
 
-async def get_geofence(session: AsyncSession, *, tenant_id: uuid.UUID, geofence_id: uuid.UUID) -> Geofence | None:
-    stmt = select(Geofence).where(Geofence.id == geofence_id, Geofence.tenant_id == tenant_id, Geofence.deleted_at.is_(None))
+async def get_geofence(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    geofence_id: uuid.UUID,
+    for_update: bool = False,
+) -> Geofence | None:
+    stmt = select(Geofence).where(
+        Geofence.id == geofence_id,
+        Geofence.tenant_id == tenant_id,
+        Geofence.deleted_at.is_(None),
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
@@ -101,15 +113,17 @@ async def update_geofence(session: AsyncSession, *, geofence: Geofence, payload:
 
 
 async def delete_geofence(session: AsyncSession, *, geofence: Geofence) -> None:
-    rule_count = await alert_repo.count_rules_using_geofence(
+    rule_names = await alert_repo.list_rule_names_using_geofence(
         session, tenant_id=geofence.tenant_id, geofence_id=geofence.id
     )
-    if rule_count:
+    if rule_names:
         raise api_error(
             409,
             "geofence_in_use",
-            "This geofence is used by an alert rule. Remove it from the rule before you delete the geofence.",
-            details={"rule_count": rule_count},
+            "This geofence is used by alert rules: "
+            + ", ".join(rule_names)
+            + ". Remove it from those rules before you delete the geofence.",
+            details={"rule_count": len(rule_names), "rule_names": rule_names},
         )
     geofence.deleted_at = datetime.now(timezone.utc)
     geofence.is_active = False

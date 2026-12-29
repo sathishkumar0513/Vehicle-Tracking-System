@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -567,6 +568,7 @@ async def test_archived_geofence_keeps_rule_scope_and_used_geofence_cannot_be_de
     blocked = await client.delete(f"/api/v1/geofences/{geofence['id']}", headers=headers)
     assert blocked.status_code == 409, blocked.text
     assert blocked.json()["error"]["code"] == "geofence_in_use"
+    assert blocked.json()["error"]["details"]["rule_names"] == ["Scope state entry"]
 
     cleared = await client.patch(
         f"/api/v1/alerts/rules/{rule['id']}",
@@ -576,6 +578,108 @@ async def test_archived_geofence_keeps_rule_scope_and_used_geofence_cannot_be_de
     assert cleared.status_code == 200, cleared.text
     deleted = await client.delete(f"/api/v1/geofences/{geofence['id']}", headers=headers)
     assert deleted.status_code == 204, deleted.text
+
+
+async def test_geofence_delete_and_rule_scope_writes_are_serialized(
+    client, platform_admin
+):
+    from app.core.db import apply_db_context, get_session_factory
+    from app.core.request_meta import RequestMeta
+    from app.repositories import alerts as alert_repo
+    from app.schemas.alert import AlertRuleCreate
+    from app.services import alert_service
+
+    company, session = await _company(
+        client, platform_admin, email="geo-lock@co.in", name="Geo Lock"
+    )
+    token = session["access_token"]
+    headers = bearer(token)
+    tenant_id = uuid.UUID(company["id"])
+    actor_id = uuid.UUID(session["user"]["id"])
+    meta = RequestMeta(ip_address="127.0.0.1", user_agent="test", request_id="geo-lock")
+
+    async def create_zone(name: str) -> dict:
+        response = await client.post(
+            "/api/v1/geofences",
+            json={
+                "name": name,
+                "shape_type": "circle",
+                "center_latitude": 12.97,
+                "center_longitude": 77.59,
+                "radius_m": 500,
+                "is_active": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    zone_a = await create_zone("Lock Zone A")
+    zone_b = await create_zone("Lock Zone B")
+    factory = get_session_factory()
+
+    # Rule create flushes and holds a row lock on the selected geofence until commit.
+    async with factory() as lock_session:
+        await apply_db_context(lock_session, tenant_id=tenant_id, user_id=actor_id)
+        created = await alert_service.create_rule(
+            lock_session,
+            AlertRuleCreate(
+                name="Concurrent create",
+                alert_type="geofence_entry",
+                severity="high",
+                cooldown_seconds=0,
+                geofence_ids=[zone_a["id"]],
+            ),
+            tenant_id=tenant_id,
+            actor_user_id=actor_id,
+            meta=meta,
+        )
+        delete_task = asyncio.create_task(
+            client.delete(f"/api/v1/geofences/{zone_a['id']}", headers=headers)
+        )
+        await asyncio.sleep(0.25)
+        assert not delete_task.done(), "geofence delete must wait for the rule create lock"
+        await lock_session.commit()
+
+    blocked = await delete_task
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["code"] == "geofence_in_use"
+    assert blocked.json()["error"]["details"]["rule_names"] == ["Concurrent create"]
+
+    # Rule edit also takes the row lock before replacing its geofence scope.
+    async with factory() as lock_session:
+        await apply_db_context(lock_session, tenant_id=tenant_id, user_id=actor_id)
+        locked = await alert_repo.get_existing_geofence_ids(
+            lock_session,
+            tenant_id=tenant_id,
+            geofence_ids=[uuid.UUID(zone_b["id"])],
+            for_update=True,
+        )
+        assert locked == {uuid.UUID(zone_b["id"])}
+        edit_task = asyncio.create_task(
+            client.patch(
+                f"/api/v1/alerts/rules/{created.id}",
+                json={"geofence_ids": [zone_b["id"]]},
+                headers=headers,
+            )
+        )
+        await asyncio.sleep(0.25)
+        assert not edit_task.done(), "rule edit must wait for the geofence row lock"
+        await lock_session.rollback()
+
+    edited = await edit_task
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["geofence_ids"] == [zone_b["id"]]
+
+    # Deleting the rule is visible at once, so the next geofence delete does not get a false 409.
+    rule_deleted = await client.delete(
+        f"/api/v1/alerts/rules/{created.id}", headers=headers
+    )
+    assert rule_deleted.status_code == 204, rule_deleted.text
+    zone_deleted = await client.delete(
+        f"/api/v1/geofences/{zone_b['id']}", headers=headers
+    )
+    assert zone_deleted.status_code == 204, zone_deleted.text
 
 
 async def test_soft_deleted_geofence_is_hidden_from_rule_and_not_evaluated(
@@ -810,3 +914,37 @@ async def test_geofence_events_endpoint(client, platform_admin):
     other = await client.get("/api/v1/geofences/events", headers=headers_b)
     assert other.status_code == 200
     assert other.json()["total"] == 0
+
+async def test_geofence_list_can_load_all_for_selectors(client, platform_admin):
+    company, session = await _company(
+        client, platform_admin, email="geo-selector@co.in", name="Geo Selector"
+    )
+    token = session["access_token"]
+    headers = bearer(token)
+
+    for index in range(30):
+        response = await client.post(
+            "/api/v1/geofences",
+            json={
+                "name": f"Selector Zone {index}",
+                "shape_type": "circle",
+                "center_latitude": 12.97,
+                "center_longitude": 77.59,
+                "radius_m": 500,
+                "is_active": True,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+
+    first_page = await client.get("/api/v1/geofences", headers=headers)
+    assert first_page.status_code == 200
+    assert first_page.json()["total"] == 30
+    assert len(first_page.json()["items"]) == 25
+
+    all_geofences = await client.get(
+        "/api/v1/geofences", params={"page_size": 100}, headers=headers
+    )
+    assert all_geofences.status_code == 200
+    assert all_geofences.json()["total"] == 30
+    assert len(all_geofences.json()["items"]) == 30
