@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import signal
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -119,6 +120,7 @@ async def _cleanup_all_exports(engine=None) -> dict[str, int]:
 async def main() -> None:
     settings = get_settings()
     interval = max(1, settings.report_scan_seconds)
+    cleanup_interval = max(1, settings.report_cleanup_seconds)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -127,11 +129,11 @@ async def main() -> None:
             loop.add_signal_handler(sig, stop_event.set)
         except (NotImplementedError, RuntimeError):
             pass
-    settings = get_settings()
     owner_url = settings.database_url_migrations.replace(
         "postgresql+psycopg://", "postgresql+asyncpg://", 1
     )
     owner_engine = create_async_engine(owner_url, pool_pre_ping=True)
+    last_cleanup = 0.0
     logger.info("Report worker started; scan every %s s.", interval)
     try:
         while not stop_event.is_set():
@@ -139,13 +141,15 @@ async def main() -> None:
                 ran = await _run_due()
                 if ran:
                     logger.info("Report worker ran %s schedule(s).", ran)
-                cleaned = await _cleanup_all_exports(owner_engine)
-                if cleaned["files_removed"] or cleaned["rows_deleted"]:
-                    logger.info(
-                        "Export cleanup removed %s file(s) and %s row(s).",
-                        cleaned["files_removed"],
-                        cleaned["rows_deleted"],
-                    )
+                if time.monotonic() - last_cleanup >= cleanup_interval:
+                    cleaned = await _cleanup_all_exports(owner_engine)
+                    last_cleanup = time.monotonic()
+                    if cleaned["files_removed"] or cleaned["rows_deleted"]:
+                        logger.info(
+                            "Export cleanup removed %s file(s) and %s row(s).",
+                            cleaned["files_removed"],
+                            cleaned["rows_deleted"],
+                        )
             except Exception:
                 logger.exception("Report scan failed.")
             try:
