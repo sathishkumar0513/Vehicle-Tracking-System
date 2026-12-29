@@ -187,3 +187,94 @@ async def test_report_schedule_api_is_tenant_scoped(client, platform_admin):
 
     assert (await client.get("/api/v1/reports/schedules", headers=headers_a)).status_code == 200
     assert [item["id"] for item in (await client.get("/api/v1/reports/schedules", headers=headers_a)).json()] == [schedule_id]
+
+
+async def test_driver_api_is_tenant_scoped(client, platform_admin):
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    created = await client.post(
+        "/api/v1/drivers",
+        json={"full_name": "Tenant A Driver"},
+        headers=headers_a,
+    )
+    assert created.status_code == 201, created.text
+    driver_id = created.json()["id"]
+
+    listed = await client.get("/api/v1/drivers", headers=headers_b)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
+    assert listed.json()["items"] == []
+
+    assert (await client.get(f"/api/v1/drivers/{driver_id}", headers=headers_b)).status_code == 404
+    assert (
+        await client.patch(
+            f"/api/v1/drivers/{driver_id}",
+            json={"full_name": "Renamed by B"},
+            headers=headers_b,
+        )
+    ).status_code == 404
+    assert (await client.delete(f"/api/v1/drivers/{driver_id}", headers=headers_b)).status_code == 404
+
+    assert (await client.get(f"/api/v1/drivers/{driver_id}", headers=headers_a)).status_code == 200
+
+
+async def test_company_settings_api_is_tenant_scoped(client, platform_admin):
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    updated = await client.patch(
+        "/api/v1/company/settings",
+        json={"timezone": "UTC"},
+        headers=headers_a,
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["timezone"] == "UTC"
+
+    settings_b = await client.get("/api/v1/company/settings", headers=headers_b)
+    assert settings_b.status_code == 200
+    assert settings_b.json()["timezone"] == "Asia/Kolkata"
+
+
+async def test_alert_notification_api_is_tenant_scoped(client, platform_admin):
+    import uuid
+
+    import psycopg
+
+    from tests.db_utils import owner_dsn
+    from tests.helpers import create_vehicle
+
+    company_a, company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    vehicle_a = await create_vehicle(
+        client, session_a["access_token"], registration_number="KA01AL0099"
+    )
+    alert_id = uuid.uuid4()
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO alerts (id, tenant_id, vehicle_id, alert_type, severity, status, occurred_at, message) "
+            "VALUES (%s, %s, %s, 'overspeed', 'medium', 'open', now(), 'Speeding')",
+            (alert_id, uuid.UUID(company_a["id"]), uuid.UUID(vehicle_a["id"])),
+        )
+
+    assert (await client.get(f"/api/v1/alerts/{alert_id}", headers=headers_b)).status_code == 404
+    assert (
+        await client.get(f"/api/v1/alerts/{alert_id}/notifications", headers=headers_b)
+    ).status_code == 404
+
+    own = await client.get(f"/api/v1/alerts/{alert_id}", headers=headers_a)
+    assert own.status_code == 200
+    notifications = await client.get(
+        f"/api/v1/alerts/{alert_id}/notifications", headers=headers_a
+    )
+    assert notifications.status_code == 200
