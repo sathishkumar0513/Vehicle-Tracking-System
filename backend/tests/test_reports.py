@@ -498,7 +498,7 @@ async def test_report_export_retry_succeeds(client, platform_admin):
         f"/api/v1/reports/exports/{export_id}/retry", headers=headers
     )
     assert retried.status_code == 200, retried.text
-    assert retried.json()["status"] == "queued"
+    assert retried.json()["status"] == "completed"
 
     job = await _wait_for_export(client, headers, str(export_id))
     assert job["status"] == "completed", job.get("error")
@@ -506,3 +506,29 @@ async def test_report_export_retry_succeeds(client, platform_admin):
 
     downloaded = await client.get(job["download_url"], headers=headers)
     assert downloaded.status_code == 200
+
+
+async def test_report_export_retry_unknown_type_stays_failed(client, platform_admin):
+    company = await create_company_with_admin(
+        client, platform_admin["access_token"], name="Export Retry Fail Co", admin_email="exportretryfail@co.in"
+    )
+    session = await login_ok(client, "exportretryfail@co.in")
+    headers = bearer(session["access_token"])
+
+    created = await client.post(
+        "/api/v1/reports/export",
+        json={"report_type": "unknown-report", "format": "csv"},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    failed = created.json()
+    assert failed["status"] == "failed"
+    assert failed["error"] == "Export failed: unknown report_type: unknown-report"
+
+    retried = await client.post(
+        f"/api/v1/reports/exports/{failed['id']}/retry", headers=headers
+    )
+    assert retried.status_code == 200, retried.text
+    job = retried.json()
+    assert job["status"] == "failed"
+    assert job["error"] == "Export failed: unknown report_type: unknown-report"

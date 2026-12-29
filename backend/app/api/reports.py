@@ -214,7 +214,7 @@ async def create_report_export(
     # Generate the file in this request so the caller gets the final status.
     await report_export_service.run_export(export.id, tenant_id)
     await apply_db_context(session, tenant_id=tenant_id, user_id=principal.user_id)
-    export = await session.get(ReportExport, export.id)
+    await session.refresh(export)
     return _export_to_read(export)
 
 
@@ -284,7 +284,7 @@ async def retry_report_export(
 
     await report_export_service.run_export(export.id, tenant_id)
     await apply_db_context(session, tenant_id=tenant_id, user_id=principal.user_id)
-    export = await session.get(ReportExport, export.id)
+    await session.refresh(export)
     return _export_to_read(export)
 
 
