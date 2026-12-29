@@ -8,43 +8,88 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parents[1] / "app"
 
 
-def _tenant_scoped_function_names() -> set[str]:
-    names: set[str] = set()
+def _module_name(path: Path) -> str:
+    relative = path.relative_to(APP_DIR).with_suffix("")
+    return "app." + ".".join(relative.parts)
+
+
+def _scoped_functions() -> dict[tuple[str, str], int | None]:
+    """Map (module, function name) to the positional index of tenant_id."""
+    scoped: dict[tuple[str, str], int | None] = {}
     for path in APP_DIR.rglob("*.py"):
+        module = _module_name(path)
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 args = node.args
-                all_args = list(args.posonlyargs) + list(args.args) + list(args.kwonlyargs)
-                defaults = list(args.defaults) + list(args.kw_defaults)
-                # Match each argument to its default (defaults are right-aligned).
-                arg_names = [arg.arg for arg in all_args]
-                default_count = len(defaults)
-                for index, name in enumerate(arg_names):
-                    if name == "tenant_id":
-                        has_default = index >= len(arg_names) - default_count
+                positional = list(args.posonlyargs) + list(args.args)
+                kwonly = list(args.kwonlyargs)
+                defaults = list(args.defaults)
+                kw_defaults = list(args.kw_defaults)
+                # tenant_id in positional parameters
+                for index, arg in enumerate(positional):
+                    if arg.arg == "tenant_id":
+                        default_for = positional[-len(defaults):] if defaults else []
+                        has_default = arg in default_for
                         if not has_default:
-                            names.add(node.name)
-    return names
+                            scoped[(module, node.name)] = index
+                # tenant_id in keyword-only parameters
+                for index, arg in enumerate(kwonly):
+                    if arg.arg == "tenant_id":
+                        has_default = index < len(kw_defaults) and kw_defaults[index] is not None
+                        if not has_default:
+                            scoped[(module, node.name)] = None
+    return scoped
 
 
-def _call_name(node: ast.Call) -> str | None:
+def _import_map(tree: ast.Module) -> dict[str, tuple[str, str | None]]:
+    """Map a local name to (module, imported name or None for a module)."""
+    result: dict[str, tuple[str, str | None]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                result[alias.asname or alias.name.split(".")[-1]] = (alias.name, None)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            for alias in node.names:
+                result[alias.asname or alias.name] = (module, alias.name)
+    return result
+
+
+def _resolve_call(node: ast.Call, imports: dict[str, tuple[str, str | None]]) -> tuple[str, str] | None:
     if isinstance(node.func, ast.Name):
-        return node.func.id
-    if isinstance(node.func, ast.Attribute):
-        return node.func.attr
+        entry = imports.get(node.func.id)
+        if entry is None:
+            return None
+        module, imported = entry
+        if imported is None:
+            return None
+        return module, imported
+    if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+        entry = imports.get(node.func.value.id)
+        if entry is None:
+            return None
+        module, imported = entry
+        if imported is not None:
+            # Attribute on an imported function is not a module call.
+            return None
+        return module, node.func.attr
     return None
 
 
 def test_tenant_scoped_calls_pass_tenant_id():
-    scoped = _tenant_scoped_function_names()
+    scoped = _scoped_functions()
     missing: list[str] = []
     for path in APP_DIR.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        imports = _import_map(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
-                name = _call_name(node)
-                if name in scoped:
-                    if not any(kw.arg == "tenant_id" for kw in node.keywords):
-                        missing.append(f"{path}:{node.lineno} {name}()")
+                resolved = _resolve_call(node, imports)
+                if resolved in scoped:
+                    tenant_index = scoped[resolved]
+                    has_keyword = any(kw.arg == "tenant_id" for kw in node.keywords)
+                    has_positional = tenant_index is not None and len(node.args) > tenant_index
+                    if not (has_keyword or has_positional):
+                        missing.append(f"{path}:{node.lineno} {resolved[1]}()")
     assert not missing, "Missing tenant_id in calls:\n" + "\n".join(missing)
