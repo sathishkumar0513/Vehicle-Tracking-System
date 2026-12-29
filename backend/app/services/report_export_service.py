@@ -71,6 +71,8 @@ async def generate_rows(
     vehicle_id = _parse_uuid(parameters.get("vehicle_id"))
     device_id = _parse_uuid(parameters.get("device_id"))
     minutes = parameters.get("minutes", 30)
+    max_rows = get_settings().report_export_max_rows
+    query_limit = max_rows + 1
 
     if report_type in {
         "daily", "trips", "distance", "idle", "overspeed", "geofence", "fleet-utilization"
@@ -78,29 +80,29 @@ async def generate_rows(
         raise ValueError("start_date and end_date are required")
 
     if report_type == "daily":
-        rows = await report_service.daily_movement(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
+        rows = await report_service.daily_movement(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "trips":
-        rows = await report_service.trips_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, status=parameters.get("status"))
+        rows = await report_service.trips_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, status=parameters.get("status"), limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "distance":
-        rows = await report_service.distance_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
+        rows = await report_service.distance_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "idle":
-        rows = await report_service.idle_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
+        rows = await report_service.idle_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "overspeed":
-        rows = await report_service.overspeed_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
+        rows = await report_service.overspeed_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "geofence":
         geofence_id = _parse_uuid(parameters.get("geofence_id"))
-        rows = await report_service.geofence_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, geofence_id=geofence_id)
+        rows = await report_service.geofence_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, geofence_id=geofence_id, limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "offline-vehicles":
-        rows = await report_service.offline_vehicles_report(session, tenant_id=tenant_id, minutes=int(minutes))
+        rows = await report_service.offline_vehicles_report(session, tenant_id=tenant_id, minutes=int(minutes), limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "device-health":
-        rows = await report_service.device_health_report(session, tenant_id=tenant_id, device_id=device_id)
+        rows = await report_service.device_health_report(session, tenant_id=tenant_id, device_id=device_id, limit=query_limit)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "fleet-utilization":
         row = await report_service.fleet_utilization(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date)
