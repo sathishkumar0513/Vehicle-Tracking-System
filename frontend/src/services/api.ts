@@ -623,10 +623,6 @@ export function createReportExport(payload: ReportExportCreatePayload): Promise<
   return apiRequest<ReportExportRead>("/reports/export", { method: "POST", body: payload });
 }
 
-export function fetchReportExport(exportId: string): Promise<ReportExportRead> {
-  return apiRequest<ReportExportRead>(`/reports/exports/${exportId}`);
-}
-
 export function fetchReportExports(limit = 20): Promise<ReportExportRead[]> {
   return apiRequest<ReportExportRead[]>(`/reports/exports?limit=${limit}`);
 }
