@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     report_export_rate_limit_per_minute: int = 10
     report_export_quota_per_day: int = 100
     report_cleanup_seconds: int = 3600
+    storage_backend: str = "local"
+    storage_bucket: str = ""
+    storage_region: str = "us-east-1"
+    storage_endpoint_url: str = ""
+    storage_access_key_id: str = ""
+    storage_secret_access_key: str = ""
+    storage_signed_url_expiry_seconds: int = 300
 
 
 @lru_cache

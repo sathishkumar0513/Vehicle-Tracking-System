@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -26,8 +27,9 @@ from app.schemas.report import (
     TripReportRow,
 )
 from app.services import report_service
+from app.services import storage
 
-EXPORT_DIR = Path("exports")
+from app.services.storage import EXPORT_DIR, export_file_path
 
 def _parse_date(value: Any) -> date | None:
     if value is None:
@@ -96,25 +98,9 @@ async def generate_rows(
     raise ValueError(f"unknown report_type: {report_type}")
 
 
-def export_file_path(tenant_id: uuid.UUID, export_id: uuid.UUID, fmt: str) -> Path:
-    tenant_dir = EXPORT_DIR / str(tenant_id)
-    tenant_dir.mkdir(parents=True, exist_ok=True)
-    return tenant_dir / f"{export_id}.{fmt}"
-
 
 def _remove_export_file(file_path: str | None) -> bool:
-    if not file_path:
-        return False
-    path = Path(file_path).resolve()
-    try:
-        path.relative_to(EXPORT_DIR.resolve())
-    except ValueError:
-        return False
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        return False
-    return True
+    return storage.delete_export(file_path)
 
 
 async def cleanup_expired_exports(
@@ -173,19 +159,19 @@ async def generate_export(session: AsyncSession, export: ReportExport) -> Report
         if len(rows) > max_rows:
             raise ValueError(f"export exceeds {max_rows} rows")
         ext = "json" if export.format == "json" else "csv"
-        file_path = export_file_path(tenant_id=tenant_id, export_id=export.id, fmt=ext)
         if export.format == "json":
-            with file_path.open("w", encoding="utf-8") as output:
-                json.dump(rows, output, default=str, indent=2)
+            data = json.dumps(rows, default=str, indent=2).encode("utf-8")
         else:
-            with file_path.open("w", newline="", encoding="utf-8") as output:
-                if rows:
-                    writer = csv.DictWriter(output, fieldnames=list(rows[0].keys()))
-                    writer.writeheader()
-                    for row in rows:
-                        writer.writerow({key: ("" if value is None else value) for key, value in row.items()})
+            buffer = io.StringIO()
+            if rows:
+                writer = csv.DictWriter(buffer, fieldnames=list(rows[0].keys()))
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow({key: ("" if value is None else value) for key, value in row.items()})
+            data = buffer.getvalue().encode("utf-8")
+        file_path = storage.upload_export(tenant_id=tenant_id, export_id=export.id, fmt=ext, data=data)
         now = datetime.now(timezone.utc)
-        export.file_path = str(file_path)
+        export.file_path = file_path
         export.status = "completed"
         export.completed_at = now
         export.expires_at = now + timedelta(days=1)

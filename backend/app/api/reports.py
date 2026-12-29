@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,7 +33,7 @@ from app.schemas.report import (
     ReportScheduleUpdate,
     TripReportRow,
 )
-from app.services import report_export_service, report_service
+from app.services import report_export_service, report_service, storage
 
 router = APIRouter(tags=["reports"])
 
@@ -308,8 +308,11 @@ async def download_report_export(
         from app.core.errors import api_error
 
         raise api_error(404, "not_found", "Export has expired.")
+    signed_url = storage.signed_download_url(export.file_path, f"{export.report_type}.{export.format}")
+    if signed_url:
+        return RedirectResponse(url=signed_url, status_code=302)
     path = Path(export.file_path)
-    if not path.exists():
+    if not storage.export_exists(export.file_path):
         from app.core.errors import api_error
 
         raise api_error(404, "not_found", "Export file missing.")
