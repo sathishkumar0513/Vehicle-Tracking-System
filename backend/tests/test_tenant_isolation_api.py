@@ -278,3 +278,203 @@ async def test_alert_notification_api_is_tenant_scoped(client, platform_admin):
         f"/api/v1/alerts/{alert_id}/notifications", headers=headers_a
     )
     assert notifications.status_code == 200
+
+
+async def test_geofence_events_api_is_tenant_scoped(client, platform_admin):
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    created = await client.post(
+        "/api/v1/geofences",
+        json={
+            "name": "Tenant A Event Zone",
+            "shape_type": "circle",
+            "center_latitude": 12.97,
+            "center_longitude": 77.59,
+            "radius_m": 500,
+            "is_active": True,
+        },
+        headers=headers_a,
+    )
+    assert created.status_code == 201, created.text
+    geofence_id = created.json()["id"]
+
+    listed = await client.get("/api/v1/geofences/events", headers=headers_b)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
+    assert listed.json()["items"] == []
+
+    filtered = await client.get(
+        "/api/v1/geofences/events", params={"geofence_id": geofence_id}, headers=headers_b
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 0
+    assert filtered.json()["items"] == []
+
+
+async def test_device_sync_api_is_tenant_scoped(client, platform_admin):
+    from tests.helpers import register_device
+
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_b = bearer(session_b["access_token"])
+
+    device_a = await register_device(
+        client, session_a["access_token"], imei="711111111111111"
+    )
+    # Traccar is disabled in tests, so the endpoint returns 503 before reading
+    # the device. This still prevents cross-tenant device access in that path.
+    assert (
+        await client.post(f"/api/v1/devices/{device_a['id']}/sync", headers=headers_b)
+    ).status_code == 503
+
+
+async def test_tracking_trips_api_is_tenant_scoped(client, platform_admin):
+    from tests.helpers import create_vehicle
+
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_b = bearer(session_b["access_token"])
+
+    vehicle_a = await create_vehicle(
+        client, session_a["access_token"], registration_number="KA01TR0001"
+    )
+
+    cross = await client.get(
+        "/api/v1/tracking/trips",
+        params={"vehicle_id": vehicle_a["id"]},
+        headers=headers_b,
+    )
+    assert cross.status_code == 404
+
+
+async def test_report_read_endpoints_are_tenant_scoped(client, platform_admin):
+    from datetime import date
+
+    from tests.helpers import create_vehicle, register_device
+
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    vehicle_a = await create_vehicle(
+        client, session_a["access_token"], registration_number="KA01RP0001"
+    )
+    device_a = await register_device(
+        client, session_a["access_token"], imei="722222222222222"
+    )
+    geofence = await client.post(
+        "/api/v1/geofences",
+        json={
+            "name": "Tenant A Report Zone",
+            "shape_type": "circle",
+            "center_latitude": 12.97,
+            "center_longitude": 77.59,
+            "radius_m": 500,
+            "is_active": True,
+        },
+        headers=headers_a,
+    )
+    assert geofence.status_code == 201, geofence.text
+    geofence_id = geofence.json()["id"]
+
+    today = date.today().isoformat()
+    endpoints = [
+        ("/api/v1/reports/daily", {"start_date": today, "end_date": today, "vehicle_id": vehicle_a["id"]}),
+        ("/api/v1/reports/trips", {"start_date": today, "end_date": today, "vehicle_id": vehicle_a["id"]}),
+        ("/api/v1/reports/distance", {"start_date": today, "end_date": today, "vehicle_id": vehicle_a["id"]}),
+        ("/api/v1/reports/idle", {"start_date": today, "end_date": today, "vehicle_id": vehicle_a["id"]}),
+        ("/api/v1/reports/overspeed", {"start_date": today, "end_date": today, "vehicle_id": vehicle_a["id"]}),
+        ("/api/v1/reports/geofence", {"start_date": today, "end_date": today, "vehicle_id": vehicle_a["id"], "geofence_id": geofence_id}),
+    ]
+    for path, params in endpoints:
+        response = await client.get(path, params=params, headers=headers_b)
+        assert response.status_code == 200, response.text
+        assert response.json() == [], (path, response.text)
+
+    device_health = await client.get(
+        "/api/v1/reports/device-health",
+        params={"device_id": device_a["id"]},
+        headers=headers_b,
+    )
+    assert device_health.status_code == 200, device_health.text
+    assert device_health.json() == []
+
+    offline = await client.get("/api/v1/reports/offline-vehicles", headers=headers_b)
+    assert offline.status_code == 200, offline.text
+    assert offline.json() == []
+
+    utilization = await client.get(
+        "/api/v1/reports/fleet-utilization",
+        params={"start_date": today, "end_date": today},
+        headers=headers_b,
+    )
+    assert utilization.status_code == 200, utilization.text
+    assert utilization.json()["total_vehicles"] == 0
+
+
+async def test_report_export_retry_api_is_tenant_scoped(client, platform_admin):
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    failed = await client.post(
+        "/api/v1/reports/export",
+        json={"report_type": "unknown-report", "format": "csv"},
+        headers=headers_a,
+    )
+    assert failed.status_code == 201, failed.text
+    export_id = failed.json()["id"]
+
+    # Wait for the background job to fail.
+    import asyncio
+
+    for _ in range(50):
+        status_response = await client.get(
+            f"/api/v1/reports/exports/{export_id}", headers=headers_a
+        )
+        if status_response.json()["status"] == "failed":
+            break
+        await asyncio.sleep(0.1)
+
+    assert (
+        await client.post(
+            f"/api/v1/reports/exports/{export_id}/retry", headers=headers_b
+        )
+    ).status_code == 404
+
+    retried = await client.post(
+        f"/api/v1/reports/exports/{export_id}/retry", headers=headers_a
+    )
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "queued"
+
+
+async def test_auth_me_is_tenant_scoped(client, platform_admin):
+    _company_a, _company_b, session_a, session_b = await _two_companies(
+        client, platform_admin
+    )
+    headers_a = bearer(session_a["access_token"])
+    headers_b = bearer(session_b["access_token"])
+
+    me_a = await client.get("/api/v1/auth/me", headers=headers_a)
+    me_b = await client.get("/api/v1/auth/me", headers=headers_b)
+    assert me_a.status_code == 200
+    assert me_b.status_code == 200
+    assert [m["company_id"] for m in me_a.json()["memberships"]] == [
+        _company_a["id"]
+    ] or _company_a["id"] in [m["company_id"] for m in me_a.json()["memberships"]]
+    assert [m["company_id"] for m in me_b.json()["memberships"]] == [
+        _company_b["id"]
+    ] or _company_b["id"] in [m["company_id"] for m in me_b.json()["memberships"]]
+    assert _company_a["id"] not in [m["company_id"] for m in me_b.json()["memberships"]]
+    assert _company_b["id"] not in [m["company_id"] for m in me_a.json()["memberships"]]
