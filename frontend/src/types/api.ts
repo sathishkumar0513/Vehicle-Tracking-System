@@ -542,6 +542,7 @@ export interface ReportExportRead {
   created_at: string;
   completed_at: string | null;
   expires_at: string | null;
+  error: string | null;
   download_url: string | null;
 }
 

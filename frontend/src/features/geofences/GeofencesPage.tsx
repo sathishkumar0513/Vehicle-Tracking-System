@@ -7,6 +7,7 @@ import {
   createGeofence,
   createReportExport,
   deleteGeofence,
+  fetchReportExport,
   downloadReportExport,
   fetchGeofenceEvents,
   fetchAllGeofences,
@@ -142,8 +143,16 @@ export function GeofencesPage() {
         geofence_id: exportGeofenceId || undefined,
         vehicle_id: exportVehicleId || undefined,
       });
-      if (exportJob.download_url) {
-        await downloadReportExport(exportJob.id, `geofence.${exportJob.format}`);
+      let finished = exportJob;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (finished.status === "completed" || finished.status === "failed") break;
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
+        finished = await fetchReportExport(finished.id);
+      }
+      if (finished.status === "failed") {
+        setExportError(finished.error || "Could not export geofence events.");
+      } else if (finished.download_url) {
+        await downloadReportExport(finished.id, `geofence.${finished.format}`);
       }
     } catch (caught) {
       setExportError(caught instanceof Error ? caught.message : "Could not export geofence events.");

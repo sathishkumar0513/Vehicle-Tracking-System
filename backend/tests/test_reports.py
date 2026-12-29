@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -13,6 +14,20 @@ import psycopg
 
 from tests.db_utils import owner_dsn
 from tests.helpers import bearer, create_company_with_admin, create_vehicle, login_ok
+
+
+async def _wait_for_export(client, headers, export_id):
+    for _ in range(100):
+        response = await client.get(
+            f"/api/v1/reports/exports/{export_id}", headers=headers
+        )
+        assert response.status_code == 200, response.text
+        job = response.json()
+        if job["status"] in ("completed", "failed"):
+            assert job["status"] == "completed", job.get("error")
+            return job
+        await asyncio.sleep(0.1)
+    raise AssertionError("export did not complete")
 
 
 async def test_report_endpoints_basic(client, platform_admin):
@@ -226,8 +241,7 @@ async def test_geofence_report_from_entry_exit_alerts(client, platform_admin):
         headers=headers_a,
     )
     assert csv_export.status_code == 201, csv_export.text
-    csv_job = csv_export.json()
-    assert csv_job["status"] == "completed"
+    csv_job = await _wait_for_export(client, headers_a, csv_export.json()["id"])
     assert csv_job["report_type"] == "geofence"
     assert csv_job["format"] == "csv"
     assert csv_job["download_url"]
@@ -251,8 +265,7 @@ async def test_geofence_report_from_entry_exit_alerts(client, platform_admin):
         headers=headers_a,
     )
     assert json_export.status_code == 201, json_export.text
-    json_job = json_export.json()
-    assert json_job["status"] == "completed"
+    json_job = await _wait_for_export(client, headers_a, json_export.json()["id"])
     assert json_job["parameters"]["geofence_id"] == str(zone_a)
 
     json_download = await client.get(json_job["download_url"], headers=headers_a)
@@ -276,7 +289,8 @@ async def test_geofence_report_from_entry_exit_alerts(client, platform_admin):
         headers=headers_b,
     )
     assert foreign_filter.status_code == 201, foreign_filter.text
-    foreign_rows = await client.get(foreign_filter.json()["download_url"], headers=headers_b)
+    foreign_job = await _wait_for_export(client, headers_b, foreign_filter.json()["id"])
+    foreign_rows = await client.get(foreign_job["download_url"], headers=headers_b)
     assert foreign_rows.status_code == 200
     assert foreign_rows.json() == []
 
@@ -329,8 +343,7 @@ async def test_geofence_report_export_filters_by_vehicle(client, platform_admin)
         headers=headers,
     )
     assert export.status_code == 201, export.text
-    job = export.json()
-    assert job["status"] == "completed"
+    job = await _wait_for_export(client, headers, export.json()["id"])
     assert job["parameters"]["vehicle_id"] == vehicle_a["id"]
     assert job["download_url"]
 
@@ -364,10 +377,10 @@ async def test_recent_exports_list_expiry_and_cleanup(client, platform_admin):
     }
     export_a = await client.post("/api/v1/reports/export", json=payload, headers=headers_a)
     assert export_a.status_code == 201, export_a.text
-    job_a = export_a.json()
+    job_a = await _wait_for_export(client, headers_a, export_a.json()["id"])
     export_b = await client.post("/api/v1/reports/export", json=payload, headers=headers_b)
     assert export_b.status_code == 201, export_b.text
-    job_b = export_b.json()
+    job_b = await _wait_for_export(client, headers_b, export_b.json()["id"])
 
     def export_row(export_id: str) -> tuple | None:
         with psycopg.connect(owner_dsn(), autocommit=True) as conn:

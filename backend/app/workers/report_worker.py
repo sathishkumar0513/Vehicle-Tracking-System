@@ -62,33 +62,13 @@ async def _run_due() -> int:
                     report_type=schedule.report_type,
                     format=schedule.format,
                     parameters=parameters,
-                    status="running",
+                    status="queued",
                 )
                 session.add(export)
                 await session.flush()
+                await session.commit()
 
-                try:
-                    rows_data = await report_export_service.generate_rows(
-                        session, tenant_id=tenant_id, report_type=schedule.report_type, parameters=parameters
-                    )
-                    if schedule.format == "json":
-                        content = report_export_service.render_json(rows_data)
-                        ext = "json"
-                    else:
-                        content = report_export_service.render_csv(rows_data)
-                        ext = "csv"
-                    file_path = report_export_service.export_file_path(
-                        tenant_id, export.id, ext
-                    )
-                    file_path.write_text(content, encoding="utf-8")
-                    export.file_path = str(file_path)
-                    export.status = "completed"
-                    export.completed_at = now
-                    export.expires_at = now + timedelta(days=1)
-                except Exception as exc:
-                    export.status = "failed"
-                    export.error = str(exc)
-                    export.completed_at = now
+                await report_export_service.run_export(export.id, tenant_id)
 
                 schedule.last_run_at = now
                 schedule.next_run_at = _advance(now, schedule.frequency)

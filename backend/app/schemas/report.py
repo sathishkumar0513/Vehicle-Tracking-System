@@ -121,6 +121,7 @@ class ReportExportRead(BaseModel):
     created_at: datetime
     completed_at: datetime | None
     expires_at: datetime | None
+    error: str | None = None
     download_url: str | None = None
 
 

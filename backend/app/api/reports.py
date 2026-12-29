@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -176,6 +176,7 @@ def _export_to_read(export: ReportExport, *, now: datetime | None = None) -> Rep
         created_at=export.created_at,
         completed_at=export.completed_at,
         expires_at=export.expires_at,
+        error=export.error,
         download_url=download_url,
     )
 
@@ -183,6 +184,7 @@ def _export_to_read(export: ReportExport, *, now: datetime | None = None) -> Rep
 @router.post("/reports/export", response_model=ReportExportRead, status_code=201)
 async def create_report_export(
     payload: ReportExportCreate,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_permission("reports.export")),
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
@@ -203,35 +205,15 @@ async def create_report_export(
         report_type=payload.report_type,
         format=payload.format,
         parameters=parameters,
-        status="running",
+        status="queued",
     )
     session.add(export)
     await session.flush()
-
-    try:
-        rows = await report_export_service.generate_rows(
-            session, tenant_id=tenant_id, report_type=payload.report_type, parameters=parameters
-        )
-        if payload.format == "json":
-            content = report_export_service.render_json(rows)
-            ext = "json"
-        else:
-            content = report_export_service.render_csv(rows)
-            ext = "csv"
-        file_path = report_export_service.export_file_path(tenant_id, export.id, ext)
-        file_path.write_text(content, encoding="utf-8")
-        export.file_path = str(file_path)
-        export.status = "completed"
-        export.completed_at = datetime.now(timezone.utc)
-        export.expires_at = datetime.now(timezone.utc) + timedelta(days=1)
-    except Exception as exc:
-        export.status = "failed"
-        export.error = str(exc)
-        export.completed_at = datetime.now(timezone.utc)
-        await session.commit()
-        raise
-
     await session.commit()
+
+    background_tasks.add_task(
+        report_export_service.run_export, export.id, tenant_id
+    )
     return _export_to_read(export)
 
 
@@ -266,6 +248,38 @@ async def get_report_export(
         from app.core.errors import api_error
 
         raise api_error(404, "not_found", "Export not found.")
+    return _export_to_read(export)
+
+
+@router.post("/reports/exports/{export_id}/retry", response_model=ReportExportRead)
+async def retry_report_export(
+    export_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_permission("reports.export")),
+    session: AsyncSession = Depends(get_db),
+) -> ReportExportRead:
+    tenant_id = ensure_tenant(principal)
+    export = await session.get(ReportExport, export_id)
+    if export is None or export.tenant_id != tenant_id:
+        from app.core.errors import api_error
+
+        raise api_error(404, "not_found", "Export not found.")
+    if export.status != "failed":
+        from app.core.errors import api_error
+
+        raise api_error(409, "export_not_failed", "Only failed exports can be retried.")
+
+    # Remove any partial file from the failed run before starting again.
+    if export.file_path:
+        report_export_service._remove_export_file(export.file_path)
+    export.file_path = None
+    export.error = None
+    export.status = "queued"
+    export.completed_at = None
+    export.expires_at = None
+    await session.commit()
+
+    background_tasks.add_task(report_export_service.run_export, export.id, tenant_id)
     return _export_to_read(export)
 
 

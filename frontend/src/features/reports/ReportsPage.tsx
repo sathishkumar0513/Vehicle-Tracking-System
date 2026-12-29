@@ -8,6 +8,8 @@ import {
   fetchDistanceReport,
   createReportExport,
   downloadReportExport,
+  fetchReportExport,
+  retryReportExport,
   fetchFleetUtilizationReport,
   fetchReportExports,
   fetchAllGeofences,
@@ -53,6 +55,7 @@ export function ReportsPage() {
   const [vehicleId, setVehicleId] = useState("");
   const [geofenceFormat, setGeofenceFormat] = useState<"csv" | "json">("csv");
   const [exportingGeofence, setExportingGeofence] = useState(false);
+  const [retryingExportId, setRetryingExportId] = useState<string | null>(null);
 
   const [utilization, setUtilization] = useState<FleetUtilizationRow | null>(null);
   const [distance, setDistance] = useState<DistanceRow[]>([]);
@@ -109,6 +112,33 @@ export function ReportsPage() {
     }
   };
 
+  const waitForExport = async (initial: ReportExportRead): Promise<ReportExportRead> => {
+    let job = initial;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (job.status === "completed" || job.status === "failed") return job;
+      await new Promise((resolve) => window.setTimeout(resolve, 200));
+      job = await fetchReportExport(job.id);
+    }
+    return job;
+  };
+
+  const handleRetryExport = async (job: ReportExportRead) => {
+    setRetryingExportId(job.id);
+    setError(null);
+    try {
+      const retried = await retryReportExport(job.id);
+      const finished = await waitForExport(retried);
+      if (finished.status === "failed") {
+        setError(finished.error || "Could not retry export.");
+      }
+      await loadRecentExports();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not retry export.");
+    } finally {
+      setRetryingExportId(null);
+    }
+  };
+
   const handleExport = async () => {
     setExporting(true);
     setError(null);
@@ -119,8 +149,11 @@ export function ReportsPage() {
         start_date: startDate,
         end_date: endDate,
       });
-      if (exportJob.download_url) {
-        await downloadReportExport(exportJob.id, `fleet-utilization.${exportJob.format}`);
+      const finished = await waitForExport(exportJob);
+      if (finished.status === "failed") {
+        setError(finished.error || "Could not export report.");
+      } else if (finished.download_url) {
+        await downloadReportExport(finished.id, `fleet-utilization.${finished.format}`);
       }
       await loadRecentExports();
     } catch (caught) {
@@ -142,8 +175,11 @@ export function ReportsPage() {
         geofence_id: geofenceId || undefined,
         vehicle_id: vehicleId || undefined,
       });
-      if (exportJob.download_url) {
-        await downloadReportExport(exportJob.id, `geofence.${exportJob.format}`);
+      const finished = await waitForExport(exportJob);
+      if (finished.status === "failed") {
+        setError(finished.error || "Could not export geofence events.");
+      } else if (finished.download_url) {
+        await downloadReportExport(finished.id, `geofence.${finished.format}`);
       }
       await loadRecentExports();
     } catch (caught) {
@@ -330,13 +366,20 @@ export function ReportsPage() {
                         ? job.download_url
                           ? "Ready"
                           : "Expired"
-                        : job.status;
+                        : job.status === "failed"
+                          ? "Failed"
+                          : job.status;
                     return (
                       <tr key={job.id} className="border-t border-slate-100">
                         <td className="px-3 py-2 text-xs">{formatDateTime(job.created_at)}</td>
                         <td className="px-3 py-2 text-xs">{job.report_type}</td>
                         <td className="px-3 py-2 text-xs uppercase">{job.format}</td>
-                        <td className="px-3 py-2 text-xs">{statusLabel}</td>
+                        <td className="px-3 py-2 text-xs">
+                          <div>{statusLabel}</div>
+                          {job.status === "failed" && job.error ? (
+                            <div className="mt-1 text-[11px] text-rose-700">{job.error}</div>
+                          ) : null}
+                        </td>
                         <td className="px-3 py-2 text-xs">
                           {job.expires_at ? formatDateTime(job.expires_at) : "—"}
                         </td>
@@ -349,6 +392,16 @@ export function ReportsPage() {
                             >
                               <Download size={13} />
                               Download
+                            </button>
+                          ) : job.status === "failed" ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleRetryExport(job)}
+                              disabled={retryingExportId === job.id}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              <RefreshCw size={13} className={retryingExportId === job.id ? "animate-spin" : ""} />
+                              Retry
                             </button>
                           ) : (
                             <span className="text-slate-400">Unavailable</span>

@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.db import apply_db_context, get_session_factory
 from app.models.reports import ReportExport
 
 from app.schemas.report import (
@@ -181,3 +182,61 @@ async def cleanup_exports(
             export.file_path = None
     await session.flush()
     return {"files_removed": files_removed, "rows_deleted": rows_deleted}
+
+
+async def run_export(export_id: uuid.UUID, tenant_id: uuid.UUID) -> None:
+    """Generate one queued export in the background and update its status."""
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            await apply_db_context(session, tenant_id=tenant_id)
+            export = await session.get(ReportExport, export_id)
+            if export is None or export.tenant_id != tenant_id or export.status != "queued":
+                await session.rollback()
+                return
+
+            export.status = "running"
+            export.error = None
+            await session.commit()
+
+            await apply_db_context(session, tenant_id=tenant_id)
+
+            try:
+                rows = await generate_rows(
+                    session, tenant_id=tenant_id, report_type=export.report_type, parameters=export.parameters or {}
+                )
+                if export.format == "json":
+                    content = render_json(rows)
+                    ext = "json"
+                else:
+                    content = render_csv(rows)
+                    ext = "csv"
+                file_path = export_file_path(tenant_id, export.id, ext)
+                file_path.write_text(content, encoding="utf-8")
+                now = datetime.now(timezone.utc)
+                export.file_path = str(file_path)
+                export.status = "completed"
+                export.completed_at = now
+                export.expires_at = now + timedelta(days=1)
+                export.error = None
+            except Exception as exc:  # Keep the failure reason for the user.
+                now = datetime.now(timezone.utc)
+                export.status = "failed"
+                export.completed_at = now
+                export.error = f"Export failed: {exc}"
+            await apply_db_context(session, tenant_id=tenant_id)
+            await session.commit()
+    except Exception as exc:
+        # Never let a background task crash the request or leave a 500.
+        try:
+            async with factory() as session:
+                await apply_db_context(session, tenant_id=tenant_id)
+                export = await session.get(ReportExport, export_id)
+                if export is not None and export.tenant_id == tenant_id:
+                    export.status = "failed"
+                    export.completed_at = datetime.now(timezone.utc)
+                    export.error = f"Export failed: {exc}"
+                    await session.commit()
+        except Exception:
+            pass
+        return
