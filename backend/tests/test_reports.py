@@ -425,7 +425,7 @@ async def test_report_export_failure_message_is_clear(client, platform_admin):
 
     created = await client.post(
         "/api/v1/reports/export",
-        json={"report_type": "unknown-report", "format": "csv"},
+        json={"report_type": "geofence", "format": "csv"},
         headers=headers,
     )
     assert created.status_code == 201, created.text
@@ -440,7 +440,7 @@ async def test_report_export_failure_message_is_clear(client, platform_admin):
         await asyncio.sleep(0.1)
     assert job is not None
     assert job["status"] == "failed"
-    assert job["error"] == "Export failed: unknown report_type: unknown-report"
+    assert job["error"] == "Export failed: start_date and end_date are required"
     assert job["download_url"] is None
 
 
@@ -504,13 +504,13 @@ async def test_report_export_retry_unknown_type_stays_failed(client, platform_ad
 
     created = await client.post(
         "/api/v1/reports/export",
-        json={"report_type": "unknown-report", "format": "csv"},
+        json={"report_type": "geofence", "format": "csv"},
         headers=headers,
     )
     assert created.status_code == 201, created.text
     failed = created.json()
     assert failed["status"] == "failed"
-    assert failed["error"] == "Export failed: unknown report_type: unknown-report"
+    assert failed["error"] == "Export failed: start_date and end_date are required"
 
     retried = await client.post(
         f"/api/v1/reports/exports/{failed['id']}/retry", headers=headers
@@ -518,4 +518,4 @@ async def test_report_export_retry_unknown_type_stays_failed(client, platform_ad
     assert retried.status_code == 200, retried.text
     job = retried.json()
     assert job["status"] == "failed"
-    assert job["error"] == "Export failed: unknown report_type: unknown-report"
+    assert job["error"] == "Export failed: start_date and end_date are required"

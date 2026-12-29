@@ -6,6 +6,7 @@ import uuid
 from datetime import date, datetime
 
 from pydantic import BaseModel, Field
+from typing import Literal
 
 
 class DailyMovementRow(BaseModel):
@@ -103,8 +104,33 @@ class FleetUtilizationRow(BaseModel):
     total_trips: int
     total_duration_seconds: int
 
+REPORT_TYPES = (
+    "daily",
+    "trips",
+    "distance",
+    "idle",
+    "overspeed",
+    "geofence",
+    "offline-vehicles",
+    "device-health",
+    "fleet-utilization",
+)
+
+ReportType = Literal[
+    "daily",
+    "trips",
+    "distance",
+    "idle",
+    "overspeed",
+    "geofence",
+    "offline-vehicles",
+    "device-health",
+    "fleet-utilization",
+]
+
+
 class ReportExportCreate(BaseModel):
-    report_type: str = Field(min_length=2, max_length=50)
+    report_type: ReportType
     format: str = Field(default="csv", pattern=r"^(csv|json)$")
     start_date: date | None = None
     end_date: date | None = None
@@ -127,7 +153,7 @@ class ReportExportRead(BaseModel):
 
 class ReportScheduleCreate(BaseModel):
     name: str = Field(min_length=2, max_length=200)
-    report_type: str = Field(min_length=2, max_length=50)
+    report_type: ReportType
     format: str = Field(default="csv", pattern=r"^(csv|json)$")
     frequency: str = Field(default="daily", pattern=r"^(daily|weekly|monthly)$")
     parameters: dict = Field(default_factory=dict)
@@ -138,7 +164,7 @@ class ReportScheduleCreate(BaseModel):
 
 class ReportScheduleUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=200)
-    report_type: str | None = Field(default=None, min_length=2, max_length=50)
+    report_type: ReportType | None = Field(default=None)
     format: str | None = Field(default=None, pattern=r"^(csv|json)$")
     frequency: str | None = Field(default=None, pattern=r"^(daily|weekly|monthly)$")
     parameters: dict | None = None

@@ -411,7 +411,7 @@ async def test_report_export_retry_api_is_tenant_scoped(client, platform_admin):
 
     failed = await client.post(
         "/api/v1/reports/export",
-        json={"report_type": "unknown-report", "format": "csv"},
+        json={"report_type": "geofence", "format": "csv"},
         headers=headers_a,
     )
     assert failed.status_code == 201, failed.text
