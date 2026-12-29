@@ -42,12 +42,10 @@ async def get_vehicle(
     session: AsyncSession,
     vehicle_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
     include_archived: bool = False,
 ) -> Vehicle | None:
-    conditions = [Vehicle.id == vehicle_id]
-    if tenant_id is not None:
-        conditions.append(Vehicle.tenant_id == tenant_id)
+    conditions = [Vehicle.id == vehicle_id, Vehicle.tenant_id == tenant_id]
     vehicle = await session.scalar(select(Vehicle).where(*conditions))
     if vehicle is None:
         return None
@@ -60,11 +58,9 @@ async def get_vehicle_with_category(
     session: AsyncSession,
     vehicle_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
 ) -> tuple[Vehicle, VehicleCategory] | None:
-    conditions = [Vehicle.id == vehicle_id, Vehicle.deleted_at.is_(None)]
-    if tenant_id is not None:
-        conditions.append(Vehicle.tenant_id == tenant_id)
+    conditions = [Vehicle.id == vehicle_id, Vehicle.deleted_at.is_(None), Vehicle.tenant_id == tenant_id]
     row = (
         await session.execute(
             select(Vehicle, VehicleCategory)
@@ -134,12 +130,10 @@ async def get_device(
     session: AsyncSession,
     device_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
     include_archived: bool = False,
 ) -> GpsDevice | None:
-    conditions = [GpsDevice.id == device_id]
-    if tenant_id is not None:
-        conditions.append(GpsDevice.tenant_id == tenant_id)
+    conditions = [GpsDevice.id == device_id, GpsDevice.tenant_id == tenant_id]
     device = await session.scalar(select(GpsDevice).where(*conditions))
     if device is None:
         return None
@@ -152,12 +146,10 @@ async def get_device_by_imei(
     session: AsyncSession,
     imei: str,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
     exclude_device_id: uuid.UUID | None = None,
 ) -> GpsDevice | None:
-    conditions = [GpsDevice.imei == imei, GpsDevice.deleted_at.is_(None)]
-    if tenant_id is not None:
-        conditions.append(GpsDevice.tenant_id == tenant_id)
+    conditions = [GpsDevice.imei == imei, GpsDevice.deleted_at.is_(None), GpsDevice.tenant_id == tenant_id]
     query = select(GpsDevice).where(*conditions)
     if exclude_device_id is not None:
         query = query.where(GpsDevice.id != exclude_device_id)
@@ -202,11 +194,9 @@ async def get_active_assignment_for_device(
     session: AsyncSession,
     device_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
 ) -> DeviceAssignment | None:
-    conditions = [DeviceAssignment.device_id == device_id, DeviceAssignment.unassigned_at.is_(None)]
-    if tenant_id is not None:
-        conditions.append(DeviceAssignment.tenant_id == tenant_id)
+    conditions = [DeviceAssignment.device_id == device_id, DeviceAssignment.unassigned_at.is_(None), DeviceAssignment.tenant_id == tenant_id]
     return await session.scalar(select(DeviceAssignment).where(*conditions))
 
 
@@ -214,11 +204,9 @@ async def get_active_assignment_for_vehicle(
     session: AsyncSession,
     vehicle_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
 ) -> DeviceAssignment | None:
-    conditions = [DeviceAssignment.vehicle_id == vehicle_id, DeviceAssignment.unassigned_at.is_(None)]
-    if tenant_id is not None:
-        conditions.append(DeviceAssignment.tenant_id == tenant_id)
+    conditions = [DeviceAssignment.vehicle_id == vehicle_id, DeviceAssignment.unassigned_at.is_(None), DeviceAssignment.tenant_id == tenant_id]
     return await session.scalar(select(DeviceAssignment).where(*conditions))
 
 
@@ -267,11 +255,9 @@ async def list_assignments_for_device(
     session: AsyncSession,
     device_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
 ) -> list[tuple[DeviceAssignment, str]]:
-    conditions = [DeviceAssignment.device_id == device_id]
-    if tenant_id is not None:
-        conditions.append(DeviceAssignment.tenant_id == tenant_id)
+    conditions = [DeviceAssignment.device_id == device_id, DeviceAssignment.tenant_id == tenant_id]
     rows = await session.execute(
         select(DeviceAssignment, Vehicle.registration_number)
         .join(
@@ -289,12 +275,10 @@ async def list_device_health(
     session: AsyncSession,
     device_id: uuid.UUID,
     *,
-    tenant_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID,
     limit: int = 20,
 ) -> list[DeviceHealth]:
-    conditions = [DeviceHealth.device_id == device_id]
-    if tenant_id is not None:
-        conditions.append(DeviceHealth.tenant_id == tenant_id)
+    conditions = [DeviceHealth.device_id == device_id, DeviceHealth.tenant_id == tenant_id]
     result = await session.scalars(
         select(DeviceHealth)
         .where(*conditions)

@@ -314,7 +314,7 @@ async def assign_device(
     if vehicle is None:
         raise api_error(404, "not_found", "Vehicle not found.")
 
-    existing_for_device = await repo.get_active_assignment_for_device(session, device.id)
+    existing_for_device = await repo.get_active_assignment_for_device(session, device.id, tenant_id=tenant_id)
     if existing_for_device is not None:
         raise api_error(
             409,
@@ -322,7 +322,7 @@ async def assign_device(
             "This device is already assigned to a vehicle.",
             details={"vehicle_id": str(existing_for_device.vehicle_id)},
         )
-    existing_for_vehicle = await repo.get_active_assignment_for_vehicle(session, vehicle.id)
+    existing_for_vehicle = await repo.get_active_assignment_for_vehicle(session, vehicle.id, tenant_id=tenant_id)
     if existing_for_vehicle is not None:
         raise api_error(
             409,
@@ -390,7 +390,7 @@ async def unassign_device(
     device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
-    assignment = await repo.get_active_assignment_for_device(session, device.id)
+    assignment = await repo.get_active_assignment_for_device(session, device.id, tenant_id=tenant_id)
     if assignment is None:
         raise api_error(404, "not_assigned", "This device is not assigned to a vehicle.")
 

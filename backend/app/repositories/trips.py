@@ -94,11 +94,9 @@ async def list_trips(
 
 
 async def get_trip_with_vehicle(
-    session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+    session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID
 ) -> tuple[Trip, Vehicle] | None:
-    conditions = [Trip.id == trip_id]
-    if tenant_id is not None:
-        conditions.append(Trip.tenant_id == tenant_id)
+    conditions = [Trip.id == trip_id, Trip.tenant_id == tenant_id]
     row = (
         await session.execute(
             select(Trip, Vehicle)
@@ -113,11 +111,9 @@ async def get_trip_with_vehicle(
 
 
 async def list_trip_points(
-    session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+    session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID
 ) -> list[TripPoint]:
-    conditions = [TripPoint.trip_id == trip_id]
-    if tenant_id is not None:
-        conditions.append(TripPoint.tenant_id == tenant_id)
+    conditions = [TripPoint.trip_id == trip_id, TripPoint.tenant_id == tenant_id]
     rows = await session.execute(
         select(TripPoint)
         .where(*conditions)
@@ -127,11 +123,9 @@ async def list_trip_points(
 
 
 async def list_trip_events(
-    session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+    session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID
 ) -> list[TripEvent]:
-    conditions = [TripEvent.trip_id == trip_id]
-    if tenant_id is not None:
-        conditions.append(TripEvent.tenant_id == tenant_id)
+    conditions = [TripEvent.trip_id == trip_id, TripEvent.tenant_id == tenant_id]
     rows = await session.execute(
         select(TripEvent)
         .where(*conditions)
