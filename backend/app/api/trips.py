@@ -47,5 +47,5 @@ async def get_trip(
     principal: Principal = Depends(require_permission("trips.read")),
     session: AsyncSession = Depends(get_db),
 ) -> TripDetailRead:
-    ensure_tenant(principal)
-    return await trip_service.get_trip_detail(session, trip_id=trip_id)
+    tenant_id = ensure_tenant(principal)
+    return await trip_service.get_trip_detail(session, trip_id=trip_id, tenant_id=tenant_id)

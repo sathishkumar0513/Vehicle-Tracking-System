@@ -131,8 +131,8 @@ async def list_devices(
     return Page(items=items, total=total, page=page, page_size=page_size)
 
 
-async def get_device(session: AsyncSession, device_id: uuid.UUID) -> DeviceRead:
-    device = await repo.get_device(session, device_id)
+async def get_device(session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None) -> DeviceRead:
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
     active = await repo.get_active_vehicles_for_devices(session, [device.id])
@@ -213,7 +213,7 @@ async def sync_device_to_traccar(
             "traccar_disabled",
             "Traccar integration is not enabled on this server.",
         )
-    device = await repo.get_device(session, device_id)
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
 
@@ -257,7 +257,7 @@ async def update_device(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> DeviceRead:
-    device = await repo.get_device(session, device_id)
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
     before = _device_snapshot(device)
@@ -303,14 +303,14 @@ async def assign_device(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> DeviceRead:
-    device = await repo.get_device(session, device_id)
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
     if device.status != "active":
         raise api_error(
             409, "device_not_active", "Only active devices can be assigned to a vehicle."
         )
-    vehicle = await repo.get_vehicle(session, vehicle_id)
+    vehicle = await repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id)
     if vehicle is None:
         raise api_error(404, "not_found", "Vehicle not found.")
 
@@ -387,14 +387,14 @@ async def unassign_device(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> None:
-    device = await repo.get_device(session, device_id)
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
     assignment = await repo.get_active_assignment_for_device(session, device.id)
     if assignment is None:
         raise api_error(404, "not_assigned", "This device is not assigned to a vehicle.")
 
-    vehicle = await repo.get_vehicle(session, assignment.vehicle_id, include_archived=True)
+    vehicle = await repo.get_vehicle(session, assignment.vehicle_id, tenant_id=tenant_id, include_archived=True)
     now = datetime.now(timezone.utc)
     assignment.unassigned_at = now
     assignment.unassigned_by = actor_user_id
@@ -431,12 +431,12 @@ async def unassign_device(
 
 
 async def list_assignments(
-    session: AsyncSession, device_id: uuid.UUID
+    session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None
 ) -> list[DeviceAssignmentRead]:
-    device = await repo.get_device(session, device_id)
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
-    rows = await repo.list_assignments_for_device(session, device.id)
+    rows = await repo.list_assignments_for_device(session, device.id, tenant_id=tenant_id)
     return [
         DeviceAssignmentRead(
             id=assignment.id,
@@ -454,10 +454,10 @@ async def list_assignments(
     ]
 
 
-async def get_health(session: AsyncSession, device_id: uuid.UUID) -> DeviceHealthResponse:
-    device = await repo.get_device(session, device_id)
+async def get_health(session: AsyncSession, device_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None) -> DeviceHealthResponse:
+    device = await repo.get_device(session, device_id, tenant_id=tenant_id)
     if device is None:
         raise api_error(404, "not_found", "GPS device not found.")
-    rows = await repo.list_device_health(session, device.id, limit=20)
+    rows = await repo.list_device_health(session, device.id, tenant_id=tenant_id, limit=20)
     recent = [DeviceHealthRead.model_validate(row) for row in rows]
     return DeviceHealthResponse(latest=recent[0] if recent else None, recent=recent)

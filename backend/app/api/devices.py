@@ -106,8 +106,8 @@ async def get_device(
     principal: Principal = Depends(require_permission("devices.read")),
     session: AsyncSession = Depends(get_db),
 ) -> DeviceRead:
-    ensure_tenant(principal)
-    return await device_service.get_device(session, device_id)
+    tenant_id = ensure_tenant(principal)
+    return await device_service.get_device(session, device_id, tenant_id=tenant_id)
 
 
 @router.patch("/{device_id}", response_model=DeviceRead)
@@ -172,8 +172,8 @@ async def list_device_assignments(
     principal: Principal = Depends(require_permission("devices.read")),
     session: AsyncSession = Depends(get_db),
 ) -> list[DeviceAssignmentRead]:
-    ensure_tenant(principal)
-    return await device_service.list_assignments(session, device_id)
+    tenant_id = ensure_tenant(principal)
+    return await device_service.list_assignments(session, device_id, tenant_id=tenant_id)
 
 
 @router.get("/{device_id}/health", response_model=DeviceHealthResponse)
@@ -182,5 +182,5 @@ async def get_device_health(
     principal: Principal = Depends(require_permission("devices.read")),
     session: AsyncSession = Depends(get_db),
 ) -> DeviceHealthResponse:
-    ensure_tenant(principal)
-    return await device_service.get_health(session, device_id)
+    tenant_id = ensure_tenant(principal)
+    return await device_service.get_health(session, device_id, tenant_id=tenant_id)

@@ -267,7 +267,7 @@ async def create_rule(
     threshold = _validate_threshold(payload.alert_type, payload.threshold)
     vehicle: Vehicle | None = None
     if payload.vehicle_id is not None:
-        vehicle = await fleet_repo.get_vehicle(session, payload.vehicle_id)
+        vehicle = await fleet_repo.get_vehicle(session, payload.vehicle_id, tenant_id=tenant_id)
         if vehicle is None:
             raise api_error(404, "not_found", "Vehicle not found.")
     existing = await repo.get_rule_by_name(session, tenant_id=tenant_id, name=payload.name)
@@ -340,7 +340,7 @@ async def list_rules(
     type_value = _normalize_type_filter(alert_type)
     if (
         vehicle_id is not None
-        and await fleet_repo.get_vehicle(session, vehicle_id, include_archived=True) is None
+        and await fleet_repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id, include_archived=True) is None
     ):
         raise api_error(404, "not_found", "Vehicle not found.")
     rows, total = await repo.list_rules(
@@ -409,7 +409,7 @@ async def update_rule(
         new_vehicle_id = changes.pop("vehicle_id")
         if new_vehicle_id != rule.vehicle_id:
             if new_vehicle_id is not None:
-                vehicle = await fleet_repo.get_vehicle(session, new_vehicle_id)
+                vehicle = await fleet_repo.get_vehicle(session, new_vehicle_id, tenant_id=tenant_id)
                 if vehicle is None:
                     raise api_error(404, "not_found", "Vehicle not found.")
             rule.vehicle_id = new_vehicle_id
@@ -550,7 +550,7 @@ async def list_alerts(
     type_value = _normalize_type_filter(alert_type)
     if (
         vehicle_id is not None
-        and await fleet_repo.get_vehicle(session, vehicle_id, include_archived=True) is None
+        and await fleet_repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id, include_archived=True) is None
     ):
         raise api_error(404, "not_found", "Vehicle not found.")
     start = _utc(from_time) if from_time is not None else None

@@ -91,8 +91,8 @@ async def get_vehicle(
     principal: Principal = Depends(require_permission("vehicles.read")),
     session: AsyncSession = Depends(get_db),
 ) -> VehicleRead:
-    ensure_tenant(principal)
-    return await vehicle_service.get_vehicle(session, vehicle_id)
+    tenant_id = ensure_tenant(principal)
+    return await vehicle_service.get_vehicle(session, vehicle_id, tenant_id=tenant_id)
 
 
 @router.patch("/vehicles/{vehicle_id}", response_model=VehicleRead)

@@ -161,7 +161,7 @@ async def list_current(
                 "invalid_status",
                 f"Status must be one of: {', '.join(TRACKING_STATUSES)}.",
             )
-    if vehicle_id is not None and await fleet_repo.get_vehicle(session, vehicle_id) is None:
+    if vehicle_id is not None and await fleet_repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id) is None:
         raise api_error(404, "not_found", "Vehicle not found.")
     rows = await repo.list_current_positions(
         session, tenant_id=tenant_id, vehicle_id=vehicle_id, status=status_value
@@ -199,9 +199,9 @@ async def list_history(
 ) -> Page[PositionRead]:
     if vehicle_id is None and device_id is None:
         raise api_error(400, "scope_required", "Provide vehicle_id or device_id.")
-    if vehicle_id is not None and await fleet_repo.get_vehicle(session, vehicle_id) is None:
+    if vehicle_id is not None and await fleet_repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id) is None:
         raise api_error(404, "not_found", "Vehicle not found.")
-    if device_id is not None and await fleet_repo.get_device(session, device_id) is None:
+    if device_id is not None and await fleet_repo.get_device(session, device_id, tenant_id=tenant_id) is None:
         raise api_error(404, "not_found", "GPS device not found.")
     start, end = _normalize_range(from_time, to_time, max_days=MAX_HISTORY_DAYS)
     rows, total = await repo.list_position_history(
@@ -230,7 +230,7 @@ async def get_route(
     from_time: datetime,
     to_time: datetime,
 ) -> RouteRead:
-    vehicle_row = await fleet_repo.get_vehicle_with_category(session, vehicle_id)
+    vehicle_row = await fleet_repo.get_vehicle_with_category(session, vehicle_id, tenant_id=tenant_id)
     if vehicle_row is None:
         raise api_error(404, "not_found", "Vehicle not found.")
     vehicle, _category = vehicle_row

@@ -125,13 +125,13 @@ async def list_vehicles(
     return Page(items=items, total=total, page=page, page_size=page_size)
 
 
-async def get_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> VehicleRead:
-    row = await repo.get_vehicle_with_category(session, vehicle_id)
+async def get_vehicle(session: AsyncSession, vehicle_id: uuid.UUID, *, tenant_id: uuid.UUID | None = None) -> VehicleRead:
+    row = await repo.get_vehicle_with_category(session, vehicle_id, tenant_id=tenant_id)
     if row is None:
         raise api_error(404, "not_found", "Vehicle not found.")
     vehicle, category = row
-    assignment = await repo.get_active_assignment_for_vehicle(session, vehicle.id)
-    device = await repo.get_device(session, assignment.device_id) if assignment is not None else None
+    assignment = await repo.get_active_assignment_for_vehicle(session, vehicle.id, tenant_id=tenant_id)
+    device = await repo.get_device(session, assignment.device_id, tenant_id=tenant_id) if assignment is not None else None
     return _to_read(vehicle, category, device)
 
 
@@ -204,7 +204,7 @@ async def update_vehicle(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> VehicleRead:
-    vehicle = await repo.get_vehicle(session, vehicle_id)
+    vehicle = await repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id)
     if vehicle is None:
         raise api_error(404, "not_found", "Vehicle not found.")
     category = await repo.get_category_by_id(session, vehicle.category_id)
@@ -272,8 +272,8 @@ async def update_vehicle(
         meta=meta,
     )
 
-    assignment = await repo.get_active_assignment_for_vehicle(session, vehicle.id)
-    device = await repo.get_device(session, assignment.device_id) if assignment is not None else None
+    assignment = await repo.get_active_assignment_for_vehicle(session, vehicle.id, tenant_id=tenant_id)
+    device = await repo.get_device(session, assignment.device_id, tenant_id=tenant_id) if assignment is not None else None
     return _to_read(vehicle, category, device)
 
 
@@ -285,11 +285,11 @@ async def archive_vehicle(
     actor_user_id: uuid.UUID,
     meta: RequestMeta,
 ) -> None:
-    vehicle = await repo.get_vehicle(session, vehicle_id)
+    vehicle = await repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id)
     if vehicle is None:
         raise api_error(404, "not_found", "Vehicle not found.")
 
-    active_assignment = await repo.get_active_assignment_for_vehicle(session, vehicle.id)
+    active_assignment = await repo.get_active_assignment_for_vehicle(session, vehicle.id, tenant_id=tenant_id)
     if active_assignment is not None:
         raise api_error(
             409,

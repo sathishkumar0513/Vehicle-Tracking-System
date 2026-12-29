@@ -416,7 +416,7 @@ async def list_trips(
             )
     if (
         vehicle_id is not None
-        and await fleet_repo.get_vehicle(session, vehicle_id, include_archived=True) is None
+        and await fleet_repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id, include_archived=True) is None
     ):
         raise api_error(404, "not_found", "Vehicle not found.")
     start = _utc(from_time) if from_time is not None else None
@@ -442,13 +442,13 @@ async def list_trips(
     )
 
 
-async def get_trip_detail(session: AsyncSession, *, trip_id: uuid.UUID) -> TripDetailRead:
-    row = await repo.get_trip_with_vehicle(session, trip_id=trip_id)
+async def get_trip_detail(session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID | None = None) -> TripDetailRead:
+    row = await repo.get_trip_with_vehicle(session, trip_id=trip_id, tenant_id=tenant_id)
     if row is None:
         raise api_error(404, "not_found", "Trip not found.")
     trip, vehicle = row
-    points = await repo.list_trip_points(session, trip_id=trip.id)
-    events = await repo.list_trip_events(session, trip_id=trip.id)
+    points = await repo.list_trip_points(session, trip_id=trip.id, tenant_id=tenant_id)
+    events = await repo.list_trip_events(session, trip_id=trip.id, tenant_id=tenant_id)
     base = _to_trip_read(trip, vehicle)
     return TripDetailRead(
         **base.model_dump(),
