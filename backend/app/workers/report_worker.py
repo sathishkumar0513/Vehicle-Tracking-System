@@ -98,7 +98,7 @@ async def _all_export_tenant_ids() -> list[uuid.UUID]:
 async def _cleanup_all_exports() -> dict[str, int]:
     totals = {"files_removed": 0, "rows_deleted": 0}
     for tenant_id in await _all_export_tenant_ids():
-        async with get_session_factory() as session:
+        async with get_session_factory()() as session:
             try:
                 await apply_db_context(session, tenant_id=tenant_id)
                 result = await report_export_service.cleanup_expired_exports(
