@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
 from app.core.db import apply_db_context, dispose_engine, get_session_factory
@@ -79,6 +80,39 @@ async def _run_due() -> int:
     return ran
 
 
+
+async def _all_export_tenant_ids() -> list[uuid.UUID]:
+    settings = get_settings()
+    owner_url = settings.database_url_migrations.replace(
+        "postgresql+psycopg://", "postgresql+asyncpg://", 1
+    )
+    engine = create_async_engine(owner_url, pool_pre_ping=True)
+    try:
+        async with engine.connect() as connection:
+            rows = await connection.execute(text("SELECT DISTINCT tenant_id FROM report_exports"))
+            return [row[0] for row in rows.all()]
+    finally:
+        await engine.dispose()
+
+
+async def _cleanup_all_exports() -> dict[str, int]:
+    totals = {"files_removed": 0, "rows_deleted": 0}
+    for tenant_id in await _all_export_tenant_ids():
+        async with get_session_factory() as session:
+            try:
+                await apply_db_context(session, tenant_id=tenant_id)
+                result = await report_export_service.cleanup_expired_exports(
+                    session, tenant_id=tenant_id
+                )
+                await session.commit()
+                totals["files_removed"] += result["files_removed"]
+                totals["rows_deleted"] += result["rows_deleted"]
+            except Exception:
+                await session.rollback()
+                logger.exception("Export cleanup failed for tenant %s", tenant_id)
+    return totals
+
+
 async def main() -> None:
     settings = get_settings()
     interval = max(1, settings.report_scan_seconds)
@@ -97,6 +131,13 @@ async def main() -> None:
                 ran = await _run_due()
                 if ran:
                     logger.info("Report worker ran %s schedule(s).", ran)
+                cleaned = await _cleanup_all_exports()
+                if cleaned["files_removed"] or cleaned["rows_deleted"]:
+                    logger.info(
+                        "Export cleanup removed %s file(s) and %s row(s).",
+                        cleaned["files_removed"],
+                        cleaned["rows_deleted"],
+                    )
             except Exception:
                 logger.exception("Report scan failed.")
             try:
