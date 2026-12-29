@@ -434,3 +434,81 @@ async def test_recent_exports_list_expiry_and_cleanup(client, platform_admin):
     assert cleanup_old["rows_deleted"] == 1
     assert not Path(path_b).exists()
     assert export_row(job_b["id"]) is None
+
+async def test_report_export_failure_message_is_clear(client, platform_admin):
+    company = await create_company_with_admin(
+        client, platform_admin["access_token"], name="Export Failure Co", admin_email="exportfailure@co.in"
+    )
+    session = await login_ok(client, "exportfailure@co.in")
+    headers = bearer(session["access_token"])
+
+    created = await client.post(
+        "/api/v1/reports/export",
+        json={"report_type": "unknown-report", "format": "csv"},
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    export_id = created.json()["id"]
+    job = None
+    for _ in range(50):
+        response = await client.get(f"/api/v1/reports/exports/{export_id}", headers=headers)
+        assert response.status_code == 200, response.text
+        job = response.json()
+        if job["status"] == "failed":
+            break
+        await asyncio.sleep(0.1)
+    assert job is not None
+    assert job["status"] == "failed"
+    assert job["error"] == "Export failed: unknown report_type: unknown-report"
+    assert job["download_url"] is None
+
+
+async def test_report_export_retry_succeeds(client, platform_admin):
+    import json as _json
+    import uuid as _uuid
+
+    company = await create_company_with_admin(
+        client, platform_admin["access_token"], name="Export Retry Co", admin_email="exportretry@co.in"
+    )
+    session = await login_ok(client, "exportretry@co.in")
+    headers = bearer(session["access_token"])
+    token = session["access_token"]
+
+    vehicle = await create_vehicle(client, session["access_token"], registration_number="KA02RT1234")
+
+    today = date.today().isoformat()
+    export_id = _uuid.uuid4()
+    parameters = {
+        "start_date": today,
+        "end_date": today,
+        "vehicle_id": vehicle["id"],
+    }
+    with psycopg.connect(owner_dsn(), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO report_exports "
+            "(id, tenant_id, requested_by, report_type, format, parameters, status, error) "
+            "VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s)",
+            (
+                export_id,
+                _uuid.UUID(company["id"]),
+                _uuid.UUID(session["user"]["id"]),
+                "geofence",
+                "json",
+                _json.dumps(parameters),
+                "failed",
+                "Previous failure",
+            ),
+        )
+
+    retried = await client.post(
+        f"/api/v1/reports/exports/{export_id}/retry", headers=headers
+    )
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "queued"
+
+    job = await _wait_for_export(client, headers, str(export_id))
+    assert job["status"] == "completed", job.get("error")
+    assert job["download_url"]
+
+    downloaded = await client.get(job["download_url"], headers=headers)
+    assert downloaded.status_code == 200
