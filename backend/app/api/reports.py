@@ -8,10 +8,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Principal, ensure_tenant, require_permission
+from app.core.errors import api_error
+from app.core.rate_limit import export_limiter
+from app.core.config import get_settings
 from app.core.db import apply_db_context, get_db
 from app.models.reports import ReportExport, ReportSchedule
 from app.schemas.report import (
@@ -188,6 +191,18 @@ async def create_report_export(
     session: AsyncSession = Depends(get_db),
 ) -> ReportExportRead:
     tenant_id = ensure_tenant(principal)
+    settings = get_settings()
+    if not export_limiter.allow(str(tenant_id), settings.report_export_rate_limit_per_minute):
+        raise api_error(429, "rate_limited", "Too many report export requests.")
+    recent_count = await session.scalar(
+        select(func.count()).select_from(ReportExport).where(
+            ReportExport.tenant_id == tenant_id,
+            ReportExport.created_at >= datetime.now(timezone.utc) - timedelta(days=1),
+        )
+    )
+    if int(recent_count or 0) >= settings.report_export_quota_per_day:
+        raise api_error(429, "export_quota_exceeded", "Report export quota exceeded.")
+
     parameters: dict = {}
     if payload.start_date is not None:
         parameters["start_date"] = payload.start_date.isoformat()
@@ -307,7 +322,7 @@ async def list_report_schedules(
     session: AsyncSession = Depends(get_db),
 ) -> list[ReportScheduleRead]:
     tenant_id = ensure_tenant(principal)
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     rows = (await session.execute(select(ReportSchedule).where(ReportSchedule.tenant_id == tenant_id).order_by(ReportSchedule.created_at.desc()))).scalars().all()
     return [ReportScheduleRead.model_validate(r, from_attributes=True) for r in rows]
@@ -350,7 +365,7 @@ async def update_report_schedule(
     session: AsyncSession = Depends(get_db),
 ) -> ReportScheduleRead:
     tenant_id = ensure_tenant(principal)
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     schedule = (await session.execute(select(ReportSchedule).where(ReportSchedule.id == schedule_id, ReportSchedule.tenant_id == tenant_id))).scalar_one_or_none()
     if schedule is None:
@@ -385,7 +400,7 @@ async def delete_report_schedule(
     session: AsyncSession = Depends(get_db),
 ) -> None:
     tenant_id = ensure_tenant(principal)
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     schedule = (await session.execute(select(ReportSchedule).where(ReportSchedule.id == schedule_id, ReportSchedule.tenant_id == tenant_id))).scalar_one_or_none()
     if schedule is None:

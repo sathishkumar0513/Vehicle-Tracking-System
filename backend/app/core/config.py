@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     positions_retention_days: int = 365
     report_export_retention_days: int = 7
     report_export_max_rows: int = 100000
+    report_export_rate_limit_per_minute: int = 10
+    report_export_quota_per_day: int = 100
 
 
 @lru_cache

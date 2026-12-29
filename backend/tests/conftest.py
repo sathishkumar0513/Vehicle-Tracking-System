@@ -61,8 +61,9 @@ def clean_tables(migrate_test_database):
     """Run as the table owner (bypasses RLS) and empty all data tables per test."""
     with psycopg.connect(OWNER_DSN, autocommit=True) as conn:
         conn.execute(f"TRUNCATE TABLE {TRUNCATE_TABLES} CASCADE")
-    from app.core.rate_limit import login_limiter
+    from app.core.rate_limit import export_limiter, login_limiter
 
+    export_limiter.reset()
     login_limiter.reset()
     yield
 
