@@ -454,9 +454,7 @@ async def test_auth_me_is_tenant_scoped(client, platform_admin):
     assert me_b.status_code == 200
     assert [m["company_id"] for m in me_a.json()["memberships"]] == [
         _company_a["id"]
-    ] or _company_a["id"] in [m["company_id"] for m in me_a.json()["memberships"]]
+    ]
     assert [m["company_id"] for m in me_b.json()["memberships"]] == [
         _company_b["id"]
-    ] or _company_b["id"] in [m["company_id"] for m in me_b.json()["memberships"]]
-    assert _company_a["id"] not in [m["company_id"] for m in me_b.json()["memberships"]]
-    assert _company_b["id"] not in [m["company_id"] for m in me_a.json()["memberships"]]
+    ]
