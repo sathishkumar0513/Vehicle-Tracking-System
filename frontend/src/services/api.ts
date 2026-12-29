@@ -254,6 +254,18 @@ export async function fetchActiveVehicles(): Promise<Vehicle[]> {
   return items.slice(0, MAX_TRACKED_VEHICLES);
 }
 
+export async function fetchAllVehicles(): Promise<Vehicle[]> {
+  const items: Vehicle[] = [];
+  for (let page = 1; page <= 50; page += 1) {
+    const result = await fetchVehicles({ page, pageSize: 100 });
+    items.push(...result.items);
+    if (items.length >= result.total || result.items.length < 100) {
+      break;
+    }
+  }
+  return items;
+}
+
 export function fetchVehicleCategories(): Promise<VehicleCategoryRead[]> {
   return apiRequest<VehicleCategoryRead[]>("/vehicle-categories");
 }

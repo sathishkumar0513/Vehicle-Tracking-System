@@ -123,7 +123,7 @@ async def delete_geofence(session: AsyncSession, *, geofence: Geofence) -> None:
             "This geofence is used by alert rules: "
             + ", ".join(rule_names)
             + ". Remove it from those rules before you delete the geofence.",
-            details={"rule_count": len(rule_names), "rule_names": rule_names},
+            details={"rule_names": rule_names},
         )
     geofence.deleted_at = datetime.now(timezone.utc)
     geofence.is_active = False

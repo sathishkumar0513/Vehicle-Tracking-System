@@ -11,8 +11,8 @@ import {
   fetchFleetUtilizationReport,
   fetchReportExports,
   fetchAllGeofences,
+  fetchAllVehicles,
   fetchIdleReport,
-  fetchVehicles,
   fetchOfflineVehiclesReport,
   fetchOverspeedReport,
 } from "@/services/api";
@@ -169,26 +169,13 @@ export function ReportsPage() {
   useEffect(() => {
     if (!canExport || !canReadVehicles) return;
     let cancelled = false;
-    const loadVehicles = async () => {
-      try {
-        const all: Vehicle[] = [];
-        for (let page = 1; page <= 50; page += 1) {
-          const result = await fetchVehicles({ page, pageSize: 100 });
-          all.push(...result.items);
-          if (all.length >= result.total || result.items.length < 100) {
-            break;
-          }
-        }
-        if (!cancelled) {
-          setVehicles(all);
-        }
-      } catch {
-        if (!cancelled) {
-          setError("Could not load vehicles.");
-        }
-      }
-    };
-    void loadVehicles();
+    fetchAllVehicles()
+      .then((items) => {
+        if (!cancelled) setVehicles(items);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load vehicles.");
+      });
     return () => {
       cancelled = true;
     };

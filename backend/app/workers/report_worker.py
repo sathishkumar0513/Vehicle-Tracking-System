@@ -104,7 +104,7 @@ async def _run_due() -> int:
 async def _cleanup_exports() -> dict[str, int]:
     settings = get_settings()
     now = datetime.now(timezone.utc)
-    retention_days = max(1, getattr(settings, "report_export_retention_days", 7))
+    retention_days = max(1, settings.report_export_retention_days)
     row_cutoff = now - timedelta(days=retention_days)
     factory = get_session_factory()
     async with factory() as lookup:
@@ -139,7 +139,7 @@ async def _cleanup_exports() -> dict[str, int]:
 
 async def main() -> None:
     settings = get_settings()
-    interval = max(1, getattr(settings, "report_scan_seconds", 60))
+    interval = max(1, settings.report_scan_seconds)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()

@@ -161,15 +161,6 @@ async def get_existing_geofence_ids(
     return set(rows)
 
 
-async def count_rules_using_geofence(
-    session: AsyncSession, *, tenant_id: uuid.UUID, geofence_id: uuid.UUID
-) -> int:
-    names = await list_rule_names_using_geofence(
-        session, tenant_id=tenant_id, geofence_id=geofence_id
-    )
-    return len(names)
-
-
 async def list_rule_names_using_geofence(
     session: AsyncSession, *, tenant_id: uuid.UUID, geofence_id: uuid.UUID
 ) -> list[str]:

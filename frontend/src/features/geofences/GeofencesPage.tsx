@@ -10,7 +10,7 @@ import {
   downloadReportExport,
   fetchGeofenceEvents,
   fetchAllGeofences,
-  fetchVehicles,
+  fetchAllVehicles,
   updateGeofence,
 } from "@/services/api";
 import type { GeofenceCreatePayload } from "@/services/api";
@@ -97,20 +97,13 @@ export function GeofencesPage() {
   useEffect(() => {
     if (!canExport || !canReadVehicles) return;
     let cancelled = false;
-    const loadVehicles = async () => {
-      try {
-        const all: Vehicle[] = [];
-        for (let page = 1; page <= 50; page += 1) {
-          const result = await fetchVehicles({ page, pageSize: 100 });
-          all.push(...result.items);
-          if (all.length >= result.total || result.items.length < 100) break;
-        }
+    fetchAllVehicles()
+      .then((all) => {
         if (!cancelled) setVehicles(all);
-      } catch {
+      })
+      .catch(() => {
         if (!cancelled) setExportError("Could not load vehicles.");
-      }
-    };
-    void loadVehicles();
+      });
     return () => {
       cancelled = true;
     };

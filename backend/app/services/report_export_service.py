@@ -72,34 +72,27 @@ async def generate_rows(
     device_id = _parse_uuid(parameters.get("device_id"))
     minutes = parameters.get("minutes", 30)
 
+    if report_type in {
+        "daily", "trips", "distance", "idle", "overspeed", "geofence", "fleet-utilization"
+    } and (start_date is None or end_date is None):
+        raise ValueError("start_date and end_date are required")
+
     if report_type == "daily":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         rows = await report_service.daily_movement(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "trips":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         rows = await report_service.trips_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, status=parameters.get("status"))
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "distance":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         rows = await report_service.distance_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "idle":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         rows = await report_service.idle_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "overspeed":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         rows = await report_service.overspeed_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "geofence":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         geofence_id = _parse_uuid(parameters.get("geofence_id"))
         rows = await report_service.geofence_report(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date, vehicle_id=vehicle_id, geofence_id=geofence_id)
         return [r.model_dump(mode="json") for r in rows]
@@ -110,8 +103,6 @@ async def generate_rows(
         rows = await report_service.device_health_report(session, tenant_id=tenant_id, device_id=device_id)
         return [r.model_dump(mode="json") for r in rows]
     if report_type == "fleet-utilization":
-        if start_date is None or end_date is None:
-            raise ValueError("start_date and end_date are required")
         row = await report_service.fleet_utilization(session, tenant_id=tenant_id, start_date=start_date, end_date=end_date)
         return [row.model_dump(mode="json")]
     raise ValueError(f"unknown report_type: {report_type}")
