@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Bell, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { MobileDetailBar } from "@/components/MobileDetailBar";
 import { Pagination } from "@/components/Pagination";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { AlertDetailPanel } from "@/features/alerts/AlertDetailPanel";
 import {
   ALERT_STATUSES,
@@ -51,6 +53,7 @@ export function AlertsPage() {
 
   const [action, setAction] = useState<"acknowledge" | "resolve" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     let cancelled = false;
@@ -67,7 +70,7 @@ export function AlertsPage() {
           return;
         }
         setList(result);
-        setSelectedId((current) => current ?? result.items[0]?.id ?? null);
+        setSelectedId((current) => current ?? (isMobile ? null : (result.items[0]?.id ?? null)));
       })
       .catch((caught: unknown) => {
         if (!cancelled) {
@@ -82,7 +85,7 @@ export function AlertsPage() {
     return () => {
       cancelled = true;
     };
-  }, [statusFilter, typeFilter, page, listNonce]);
+  }, [statusFilter, typeFilter, page, listNonce, isMobile]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -150,11 +153,14 @@ export function AlertsPage() {
 
   const total = list?.total ?? 0;
   const items = list?.items ?? [];
+  const detailOpen = selectedId !== null;
 
   return (
     <AppShell>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:w-[30rem] lg:border-b-0 lg:border-r">
+        <section
+          className={`${isMobile && detailOpen ? "hidden" : "flex"} w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:flex lg:w-[30rem] lg:border-b-0 lg:border-r`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <Bell size={15} />
@@ -295,18 +301,25 @@ export function AlertsPage() {
           />
         </section>
 
-        <AlertDetailPanel
-          alert={detail}
-          notifications={notifications}
-          loading={detailLoading}
-          error={detailError}
-          canManage={canManage}
-          action={action}
-          actionError={actionError}
-          onAcknowledge={() => void runAction("acknowledge")}
-          onResolve={() => void runAction("resolve")}
-          onRetry={() => setDetailNonce((value) => value + 1)}
-        />
+        <div
+          className={`${isMobile && !detailOpen ? "hidden" : "flex"} min-h-0 flex-1 flex-col lg:flex`}
+        >
+          {isMobile && detailOpen ? (
+            <MobileDetailBar title="Alert" onBack={() => setSelectedId(null)} />
+          ) : null}
+          <AlertDetailPanel
+            alert={detail}
+            notifications={notifications}
+            loading={detailLoading}
+            error={detailError}
+            canManage={canManage}
+            action={action}
+            actionError={actionError}
+            onAcknowledge={() => void runAction("acknowledge")}
+            onResolve={() => void runAction("resolve")}
+            onRetry={() => setDetailNonce((value) => value + 1)}
+          />
+        </div>
       </main>
     </AppShell>
   );

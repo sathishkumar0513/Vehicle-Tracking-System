@@ -213,12 +213,19 @@ class Driver(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             postgresql_where=text("deleted_at IS NULL AND license_number IS NOT NULL"),
         ),
         Index("ix_drivers_tenant_id", "tenant_id"),
+        Index("ix_drivers_tenant_vehicle", "tenant_id", "vehicle_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "vehicle_id"],
+            ["vehicles.tenant_id", "vehicles.id"],
+            name="fk_drivers_vehicle_tenant",
+        ),
         CheckConstraint("status IN ('active', 'inactive')", name="ck_drivers_status_valid"),
     )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
     )
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     phone: Mapped[str | None] = mapped_column(String(40))
     license_number: Mapped[str | None] = mapped_column(String(64))

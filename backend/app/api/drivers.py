@@ -19,6 +19,7 @@ from app.core.request_meta import RequestMeta
 from app.schemas.common import Page
 from app.schemas.driver import (
     DRIVER_STATUSES,
+    DriverAssignRequest,
     DriverCreate,
     DriverRead,
     DriverUpdate,
@@ -97,6 +98,43 @@ async def update_driver(
         actor_user_id=principal.user_id,
         meta=meta,
     )
+
+
+@router.post("/drivers/{driver_id}/assign", response_model=DriverRead)
+async def assign_driver(
+    driver_id: uuid.UUID,
+    payload: DriverAssignRequest,
+    principal: Principal = Depends(require_permission("drivers.assign")),
+    session: AsyncSession = Depends(get_db),
+    meta: RequestMeta = Depends(get_meta),
+) -> DriverRead:
+    tenant_id = ensure_tenant(principal)
+    return await driver_service.assign_driver(
+        session,
+        driver_id,
+        payload.vehicle_id,
+        tenant_id=tenant_id,
+        actor_user_id=principal.user_id,
+        meta=meta,
+    )
+
+
+@router.post("/drivers/{driver_id}/unassign", status_code=status.HTTP_204_NO_CONTENT)
+async def unassign_driver(
+    driver_id: uuid.UUID,
+    principal: Principal = Depends(require_permission("drivers.assign")),
+    session: AsyncSession = Depends(get_db),
+    meta: RequestMeta = Depends(get_meta),
+) -> Response:
+    tenant_id = ensure_tenant(principal)
+    await driver_service.unassign_driver(
+        session,
+        driver_id,
+        tenant_id=tenant_id,
+        actor_user_id=principal.user_id,
+        meta=meta,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/drivers/{driver_id}", status_code=status.HTTP_204_NO_CONTENT)

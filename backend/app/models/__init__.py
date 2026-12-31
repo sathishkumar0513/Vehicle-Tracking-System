@@ -3,6 +3,7 @@
 from app.models.alerts import Alert, AlertRule, Notification, NotificationDeliveryLog
 from app.models.audit import AuditLog, LoginHistory, SecurityEvent
 from app.models.base import Base
+from app.models.cctv import CctvCamera, CctvRecording
 from app.models.fleet import (
     DeviceAssignment,
     DeviceHealth,
@@ -28,6 +29,8 @@ __all__ = [
     "AlertRule",
     "AuditLog",
     "Base",
+    "CctvCamera",
+    "CctvRecording",
     "Company",
     "CompanySetting",
     "CurrentPosition",

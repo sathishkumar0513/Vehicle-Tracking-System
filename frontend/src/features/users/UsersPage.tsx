@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw, TriangleAlert, Users } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { MobileDetailBar } from "@/components/MobileDetailBar";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { UsersPanel } from "@/features/users/UsersPanel";
 import {
   defaultInviteForm,
@@ -242,11 +244,21 @@ export function UsersPage() {
       : selectedUser
         ? "view"
         : "empty";
+  const isMobile = useIsMobile();
+  const detailOpen = panelMode !== "empty";
+  const closeDetail = () => {
+    if (inviteForm || editForm) {
+      cancelForm();
+    }
+    setSelectedUserId(null);
+  };
 
   return (
     <AppShell>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:w-[30rem] lg:border-b-0 lg:border-r">
+        <section
+          className={`${isMobile && detailOpen ? "hidden" : "flex"} w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:flex lg:w-[30rem] lg:border-b-0 lg:border-r`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <Users size={15} />
@@ -362,40 +374,50 @@ export function UsersPage() {
           </div>
         </section>
 
-        <UsersPanel
-          mode={panelMode}
-          user={selectedUser}
-          roles={roles}
-          isSelf={selectedUser !== null && selectedUser.user_id === currentUserId}
-          inviteForm={inviteForm}
-          editForm={editForm}
-          canInvite={canInvite}
-          canUpdate={canUpdate}
-          canRemove={canRemove}
-          saving={saving}
-          error={formError}
-          removing={removing}
-          removeError={removeError}
-          onInviteChange={(patch) =>
-            setInviteForm((current) => (current ? { ...current, ...patch } : current))
-          }
-          onEditChange={(patch) =>
-            setEditForm((current) => (current ? { ...current, ...patch } : current))
-          }
-          onSubmitInvite={() => void saveInvite()}
-          onSubmitEdit={() => void saveEdit()}
-          onCancel={cancelForm}
-          onEdit={() => {
-            if (selectedUser) {
-              startEdit(selectedUser);
+        <div
+          className={`${isMobile && !detailOpen ? "hidden" : "flex"} min-h-0 flex-1 flex-col lg:flex`}
+        >
+          {isMobile && detailOpen ? (
+            <MobileDetailBar
+              title={inviteForm ? "Invite user" : editForm ? "Edit user" : "User"}
+              onBack={closeDetail}
+            />
+          ) : null}
+          <UsersPanel
+            mode={panelMode}
+            user={selectedUser}
+            roles={roles}
+            isSelf={selectedUser !== null && selectedUser.user_id === currentUserId}
+            inviteForm={inviteForm}
+            editForm={editForm}
+            canInvite={canInvite}
+            canUpdate={canUpdate}
+            canRemove={canRemove}
+            saving={saving}
+            error={formError}
+            removing={removing}
+            removeError={removeError}
+            onInviteChange={(patch) =>
+              setInviteForm((current) => (current ? { ...current, ...patch } : current))
             }
-          }}
-          onRemove={() => {
-            if (selectedUser) {
-              void remove(selectedUser);
+            onEditChange={(patch) =>
+              setEditForm((current) => (current ? { ...current, ...patch } : current))
             }
-          }}
-        />
+            onSubmitInvite={() => void saveInvite()}
+            onSubmitEdit={() => void saveEdit()}
+            onCancel={cancelForm}
+            onEdit={() => {
+              if (selectedUser) {
+                startEdit(selectedUser);
+              }
+            }}
+            onRemove={() => {
+              if (selectedUser) {
+                void remove(selectedUser);
+              }
+            }}
+          />
+        </div>
       </main>
     </AppShell>
   );

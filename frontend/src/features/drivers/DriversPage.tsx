@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw, TriangleAlert, User } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { MobileDetailBar } from "@/components/MobileDetailBar";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { DetailRow } from "@/components/DetailFields";
 import {
   DRIVER_STATUSES,
@@ -13,12 +15,15 @@ import {
 } from "@/features/drivers/presentation";
 import {
   archiveDriver,
+  assignDriver,
   createDriver,
+  fetchActiveVehicles,
   fetchDrivers,
+  unassignDriver,
   updateDriver,
 } from "@/services/api";
 import { useAuthStore } from "@/stores/auth";
-import type { Driver } from "@/types/api";
+import type { Driver, Vehicle } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
 
 const INPUT_CLASS =
@@ -33,6 +38,8 @@ function errorMessage(caught: unknown, fallback: string): string {
 export function DriversPage() {
   const permissions = useAuthStore((state) => state.permissions);
   const canManage = permissions.includes("drivers.manage");
+  const canAssign = permissions.includes("drivers.assign");
+  const canReadVehicles = permissions.includes("vehicles.read");
 
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,6 +52,10 @@ export function DriversPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [assignChoice, setAssignChoice] = useState("");
+  const [assigning, setAssigning] = useState(false);
+  const [assignError, setAssignError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,6 +77,31 @@ export function DriversPage() {
   }, [nonce, search]);
 
   const selected = drivers.find((driver) => driver.id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (!canAssign || !canReadVehicles) {
+      return;
+    }
+    let cancelled = false;
+    fetchActiveVehicles()
+      .then((items) => {
+        if (!cancelled) {
+          setVehicles(items);
+        }
+      })
+      .catch(() => {
+        // Vehicle choices stay empty when vehicles cannot be loaded.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canAssign, canReadVehicles]);
+
+  useEffect(() => {
+    setAssignError(null);
+    const current = drivers.find((driver) => driver.id === selectedId);
+    setAssignChoice(current?.vehicle_id ?? "");
+  }, [selectedId, drivers]);
 
   const startCreate = () => {
     setSelectedId(null);
@@ -133,10 +169,58 @@ export function DriversPage() {
     }
   };
 
+  const assignVehicle = async () => {
+    if (!selected || !assignChoice || assigning) return;
+    setAssigning(true);
+    setAssignError(null);
+    try {
+      await assignDriver(selected.id, assignChoice);
+      setNonce((value) => value + 1);
+    } catch (caught) {
+      setAssignError(errorMessage(caught, "Could not assign the vehicle."));
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const unassignVehicle = async () => {
+    if (!selected || assigning) return;
+    setAssigning(true);
+    setAssignError(null);
+    try {
+      await unassignDriver(selected.id);
+      setNonce((value) => value + 1);
+    } catch (caught) {
+      setAssignError(errorMessage(caught, "Could not unassign the vehicle."));
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const vehicleOptions = [...vehicles].sort((left, right) =>
+    left.registration_number.localeCompare(right.registration_number),
+  );
+  const showCurrentVehicleOption =
+    selected?.vehicle_id !== null &&
+    selected?.vehicle_id !== undefined &&
+    !vehicleOptions.some((vehicle) => vehicle.id === selected.vehicle_id);
+  const isMobile = useIsMobile();
+  const detailOpen = form !== null || selected !== null;
+  const closeDetail = () => {
+    if (form) {
+      cancelForm();
+      setSelectedId(null);
+      return;
+    }
+    setSelectedId(null);
+  };
+
   return (
     <AppShell>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:w-[30rem] lg:border-b-0 lg:border-r">
+        <section
+          className={`${isMobile && detailOpen ? "hidden" : "flex"} w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:flex lg:w-[30rem] lg:border-b-0 lg:border-r`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <User size={15} />
@@ -173,7 +257,7 @@ export function DriversPage() {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs focus:border-brand-500 focus:outline-none"
-              placeholder="Search name, phone or license"
+              placeholder="Search name, phone, license or vehicle"
               aria-label="Search drivers"
             />
           </div>
@@ -222,6 +306,11 @@ export function DriversPage() {
                         <p className="mt-1 truncate text-[11px] text-slate-600">
                           {driver.license_number || "No license"} · {driver.phone || "No phone"}
                         </p>
+                        <p className="mt-1 truncate text-[11px] text-slate-500">
+                          {driver.vehicle_registration_number
+                            ? `Vehicle ${driver.vehicle_registration_number}`
+                            : "No vehicle"}
+                        </p>
                       </button>
                     </li>
                   );
@@ -231,7 +320,15 @@ export function DriversPage() {
           </div>
         </section>
 
-        <section className="flex min-h-0 flex-1 flex-col bg-slate-50">
+        <section
+          className={`${isMobile && !detailOpen ? "hidden" : "flex"} min-h-0 flex-1 flex-col bg-slate-50 lg:flex`}
+        >
+          {isMobile && detailOpen ? (
+            <MobileDetailBar
+              title={form ? (editingId ? "Edit driver" : "Add driver") : "Driver"}
+              onBack={closeDetail}
+            />
+          ) : null}
           {form ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
               <form
@@ -395,11 +492,83 @@ export function DriversPage() {
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <h3 className="text-sm font-semibold text-slate-800">Vehicle</h3>
+                  <p className="mt-2 text-xs text-slate-600">
+                    {selected.vehicle_registration_number
+                      ? `Assigned to ${selected.vehicle_registration_number}`
+                      : "This driver has no vehicle."}
+                  </p>
+                  {canAssign ? (
+                    <div className="mt-3 space-y-2">
+                      <label className={LABEL_CLASS}>
+                        Vehicle
+                        <select
+                          value={assignChoice}
+                          onChange={(event) => setAssignChoice(event.target.value)}
+                          className={INPUT_CLASS}
+                        >
+                          <option value="">No vehicle</option>
+                          {vehicleOptions.map((vehicle) => (
+                            <option key={vehicle.id} value={vehicle.id}>
+                              {vehicle.registration_number}
+                            </option>
+                          ))}
+                          {showCurrentVehicleOption && selected.vehicle_id ? (
+                            <option value={selected.vehicle_id}>
+                              {selected.vehicle_registration_number ?? "Current vehicle"}
+                            </option>
+                          ) : null}
+                        </select>
+                      </label>
+                      {assignError ? (
+                        <p className="text-xs text-rose-700">{assignError}</p>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void assignVehicle()}
+                          disabled={
+                            assigning ||
+                            !assignChoice ||
+                            assignChoice === (selected.vehicle_id ?? "")
+                          }
+                          className="rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {assigning ? "Saving..." : "Assign vehicle"}
+                        </button>
+                        {selected.vehicle_id ? (
+                          <button
+                            type="button"
+                            onClick={() => void unassignVehicle()}
+                            disabled={assigning}
+                            className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            Unassign
+                          </button>
+                        ) : null}
+                      </div>
+                      {selected.vehicle_id ? (
+                        <p className="text-[11px] text-slate-500">
+                          Unassign the current vehicle before assigning a different one.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-xs text-slate-500">
+                      Your role can view driver assignments but cannot change them.
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h3 className="text-sm font-semibold text-slate-800">Driver details</h3>
                   <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
                     <DetailRow label="Status">{driverStatusLabel(selected.status)}</DetailRow>
                     <DetailRow label="Phone">{selected.phone || "—"}</DetailRow>
                     <DetailRow label="License">{selected.license_number || "—"}</DetailRow>
+                    <DetailRow label="Vehicle">
+                      {selected.vehicle_registration_number || "—"}
+                    </DetailRow>
                     <DetailRow label="License expiry">
                       {selected.license_expiry ? selected.license_expiry.slice(0, 10) : "—"}
                     </DetailRow>

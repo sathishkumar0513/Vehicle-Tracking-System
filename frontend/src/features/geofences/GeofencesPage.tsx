@@ -177,44 +177,44 @@ export function GeofencesPage() {
 
   return (
     <AppShell>
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-end gap-3">
-          <label className="text-xs font-medium text-slate-700">
+      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-6">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <label className="w-full text-xs font-medium text-slate-700 sm:w-auto">
             Shape
-            <select value={shapeType} onChange={(e) => setShapeType(e.target.value as "circle" | "polygon")} className={`${INPUT_CLASS} mt-1`}>
+            <select value={shapeType} onChange={(e) => setShapeType(e.target.value as "circle" | "polygon")} className={`${INPUT_CLASS} mt-1 w-full sm:w-auto`}>
               <option value="circle">Circle</option>
               <option value="polygon">Polygon</option>
             </select>
           </label>
-          <label className="text-xs font-medium text-slate-700">
+          <label className="w-full text-xs font-medium text-slate-700 sm:w-auto">
             Name
-            <input value={name} onChange={(e) => setName(e.target.value)} className={`${INPUT_CLASS} mt-1`} />
+            <input value={name} onChange={(e) => setName(e.target.value)} className={`${INPUT_CLASS} mt-1 w-full sm:w-auto`} />
           </label>
           {shapeType === "circle" ? (
             <>
-              <label className="text-xs font-medium text-slate-700">
+              <label className="w-full text-xs font-medium text-slate-700 sm:w-auto">
                 Latitude
-                <input value={latitude} onChange={(e) => setLatitude(e.target.value)} className={`${INPUT_CLASS} mt-1`} />
+                <input value={latitude} onChange={(e) => setLatitude(e.target.value)} className={`${INPUT_CLASS} mt-1 w-full sm:w-auto`} />
               </label>
-              <label className="text-xs font-medium text-slate-700">
+              <label className="w-full text-xs font-medium text-slate-700 sm:w-auto">
                 Longitude
-                <input value={longitude} onChange={(e) => setLongitude(e.target.value)} className={`${INPUT_CLASS} mt-1`} />
+                <input value={longitude} onChange={(e) => setLongitude(e.target.value)} className={`${INPUT_CLASS} mt-1 w-full sm:w-auto`} />
               </label>
-              <label className="text-xs font-medium text-slate-700">
+              <label className="w-full text-xs font-medium text-slate-700 sm:w-auto">
                 Radius (m)
-                <input value={radius} onChange={(e) => setRadius(e.target.value)} className={`${INPUT_CLASS} mt-1`} />
+                <input value={radius} onChange={(e) => setRadius(e.target.value)} className={`${INPUT_CLASS} mt-1 w-full sm:w-auto`} />
               </label>
             </>
           ) : (
-            <label className="text-xs font-medium text-slate-700">
+            <label className="w-full text-xs font-medium text-slate-700 sm:w-auto">
               Polygon points (lat,lon per line)
-              <textarea value={polygonText} onChange={(e) => setPolygonText(e.target.value)} className={`${INPUT_CLASS} mt-1`} rows={4} />
+              <textarea value={polygonText} onChange={(e) => setPolygonText(e.target.value)} className={`${INPUT_CLASS} mt-1 w-full sm:w-auto`} rows={4} />
             </label>
           )}
           <button
             type="button"
             onClick={() => void handleCreate()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-xs font-medium text-white transition hover:bg-brand-600"
+            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-xs font-medium text-white transition hover:bg-brand-600 sm:min-h-0"
           >
             <Plus size={14} />
             Create
@@ -225,7 +225,7 @@ export function GeofencesPage() {
 
         {loading ? <p className="text-xs text-slate-500">Loading...</p> : null}
 
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
           <h2 className="text-sm font-semibold text-slate-800">Geofences</h2>
           <div className="mt-3 overflow-x-auto">
             <table className="min-w-full text-sm">
@@ -314,8 +314,8 @@ export function GeofencesPage() {
           </div>
         </section>
 
-        <section className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between gap-2">
+        <section className="mt-4 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-800">Geofence events</h2>
             <div className="flex items-center gap-2">
               <select

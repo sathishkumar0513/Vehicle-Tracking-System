@@ -118,6 +118,27 @@ Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
 
 Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
 
+Vehicle CCTV live view (relay):
+- RTSP cameras cannot play in a browser. Run the MediaMTX relay with
+  `deployment/mediamtx/mediamtx.yml` (HLS and control API on 127.0.0.1 only). Set
+  `CCTV_RELAY_API_URL` and `CCTV_RELAY_HLS_URL` in `.env` when the relay uses other hosts.
+- `GET /api/v1/cctv/cameras/{id}/live` checks the user's tenant and permission, checks that
+  the camera is active, asks the relay to publish the camera stream as HLS on demand, and
+  returns a short-lived signed backend link (`/api/v1/cctv/relay/<token>/index.m3u8`).
+  RTSP cameras and camera URLs that contain a password always use the relay. Camera URLs and
+  passwords never go to the browser. Plain HLS and HTTP cameras return their own URL.
+  WebRTC cameras are refused with `live_unsupported` because there is no WebRTC player.
+- The backend proxy checks the signed link on every playlist and segment request. The link
+  expires after `CCTV_LIVE_TOKEN_TTL_SECONDS` (default 300 s), is tied to one user, tenant
+  and camera, and stops working when the user is disabled or the camera is inactive or
+  archived. The player requests a new link before expiry. The relay HLS server stays on
+  localhost and is never sent to browsers.
+- Camera reads (list, detail, audit snapshots) mask the password in the stream URL as
+  `user:***@host`. Saving the edit form with the masked URL keeps the saved real URL.
+- The CCTV page plays HLS with hls.js (or native HLS) and HTTP with native video. WebRTC
+  playback was removed because it could not be tested here. Archiving a camera, changing
+  its stream or setting it inactive removes the relay path.
+
 ## Current environment notes
 
 - PostgreSQL 18.6 is installed and running on port 5432. Databases `sajo_vts_db` (dev) and

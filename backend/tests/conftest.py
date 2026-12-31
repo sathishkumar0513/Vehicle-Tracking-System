@@ -38,6 +38,7 @@ TRUNCATE_TABLES = (
     "notification_delivery_logs, notifications, alerts, alert_rule_geofences, alert_rules, audit_logs, "
     "security_events, login_history, refresh_tokens, "
     "trip_events, trip_points, trips, current_positions, positions, "
+    "cctv_recordings, cctv_cameras, "
     "device_health, device_assignments, gps_devices, vehicles, "
     "geofence_states, geofences, report_exports, report_schedules, "
     "company_settings, memberships, companies, users"

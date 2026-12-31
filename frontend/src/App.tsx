@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { AlertRulesPage } from "@/features/alerts/AlertRulesPage";
 import { AlertsPage } from "@/features/alerts/AlertsPage";
+import { CctvPage } from "@/features/cctv/CctvPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { DevicesPage } from "@/features/devices/DevicesPage";
 import { DriversPage } from "@/features/drivers/DriversPage";
@@ -65,6 +66,7 @@ function AuthenticatedApp() {
   const canReadTrips = can("trips.read");
   const canReadAlerts = can("alerts.read");
   const canReadGeofences = can("geofences.read");
+  const canReadCctv = can("cctv.read");
   const home =
     [
       { allowed: canTrack, path: "/live" },
@@ -72,6 +74,7 @@ function AuthenticatedApp() {
       { allowed: canReadTrips, path: "/trips" },
       { allowed: canReadVehicles, path: "/vehicles" },
       { allowed: canReadDevices, path: "/devices" },
+      { allowed: canReadCctv, path: "/cctv" },
       { allowed: canReadDrivers, path: "/drivers" },
       { allowed: canReadReports, path: "/reports" },
       { allowed: canReadUsers, path: "/users" },
@@ -98,6 +101,10 @@ function AuthenticatedApp() {
         <Route
           path="/devices"
           element={canReadDevices ? <DevicesPage /> : <Navigate to={home} replace />}
+        />
+        <Route
+          path="/cctv"
+          element={canReadCctv ? <CctvPage /> : <Navigate to={home} replace />}
         />
         <Route
           path="/drivers"

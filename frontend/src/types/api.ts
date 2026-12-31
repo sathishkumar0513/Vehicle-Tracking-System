@@ -219,7 +219,9 @@ export interface TripRead {
   id: string;
   vehicle_id: string;
   registration_number: string;
-  device_id: string;
+  device_id: string | null;
+  driver_id: string | null;
+  driver_name: string | null;
   status: string;
   start_time: string;
   end_time: string | null;
@@ -259,6 +261,18 @@ export interface TripEventRead {
 export interface TripDetailRead extends TripRead {
   points: TripPointRead[];
   events: TripEventRead[];
+}
+
+export interface TripCreatePayload {
+  vehicle_id: string;
+  driver_id: string | null;
+  start_time: string;
+  end_time: string;
+}
+
+export interface TripAssignPayload {
+  vehicle_id?: string;
+  driver_id?: string | null;
 }
 
 export interface AssignedVehicleSummary {
@@ -365,6 +379,87 @@ export interface RoleRead {
   permissions: string[];
 }
 
+export interface CctvCamera {
+  id: string;
+  vehicle_id: string;
+  registration_number: string | null;
+  name: string;
+  channel: number;
+  position: string;
+  status: string;
+  stream_url: string;
+  stream_protocol: string;
+  resolution: string | null;
+  fps: number | null;
+  recording_enabled: boolean;
+  last_seen_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CctvCameraPayload {
+  name: string;
+  channel: number;
+  position: string;
+  status: string;
+  stream_url: string;
+  stream_protocol: string;
+  resolution: string | null;
+  fps: number | null;
+  recording_enabled: boolean;
+}
+
+export interface CctvCameraCreatePayload extends CctvCameraPayload {
+  vehicle_id: string;
+}
+
+export interface CctvCameraLive {
+  camera_id: string;
+  vehicle_id: string;
+  registration_number: string | null;
+  name: string;
+  status: string;
+  stream_protocol: string;
+  stream_url: string;
+  relayed: boolean;
+  expires_in_seconds: number | null;
+  available: boolean;
+}
+
+export interface CctvRecording {
+  id: string;
+  camera_id: string;
+  camera_name: string;
+  vehicle_id: string;
+  registration_number: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number | null;
+  file_size_bytes: number | null;
+  storage_path: string | null;
+  playback_url: string | null;
+  format: string;
+  trigger: string;
+  status: string;
+  created_at: string;
+}
+
+export interface CctvRecordingPayload {
+  camera_id: string;
+  started_at: string;
+  ended_at: string | null;
+  playback_url: string | null;
+  trigger: string;
+}
+
+export interface CctvRecordingPlayback {
+  recording_id: string;
+  format: string;
+  playback_url: string | null;
+  storage_path: string | null;
+  available: boolean;
+}
+
 export interface Driver {
   id: string;
   full_name: string;
@@ -373,6 +468,8 @@ export interface Driver {
   license_expiry: string | null;
   status: string;
   notes: string | null;
+  vehicle_id: string | null;
+  vehicle_registration_number: string | null;
   created_at: string;
   updated_at: string;
 }

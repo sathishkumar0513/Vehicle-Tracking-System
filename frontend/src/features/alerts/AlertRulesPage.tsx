@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { MobileDetailBar } from "@/components/MobileDetailBar";
 import { Pagination } from "@/components/Pagination";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { AlertRulePanel } from "@/features/alerts/AlertRulePanel";
 import {
   alertTypeLabel,
@@ -277,11 +279,21 @@ export function AlertRulesPage() {
 
   const total = list?.total ?? 0;
   const panelMode = form ? "form" : selectedRule ? "view" : "empty";
+  const isMobile = useIsMobile();
+  const detailOpen = panelMode !== "empty";
+  const closeDetail = () => {
+    if (form) {
+      cancelForm();
+    }
+    setSelectedRuleId(null);
+  };
 
   return (
     <AppShell>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:w-[30rem] lg:border-b-0 lg:border-r">
+        <section
+          className={`${isMobile && detailOpen ? "hidden" : "flex"} w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:flex lg:w-[30rem] lg:border-b-0 lg:border-r`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <ShieldCheck size={15} />
@@ -455,25 +467,35 @@ export function AlertRulesPage() {
           />
         </section>
 
-        <AlertRulePanel
-          mode={panelMode}
-          rule={selectedRule}
-          isEdit={editingRuleId !== null}
-          form={form}
-          vehicles={vehicles}
-          geofences={geofences}
-          canManage={canManage}
-          saving={saving}
-          error={formError}
-          onChange={changeForm}
-          onSubmit={() => void saveRule()}
-          onCancel={cancelForm}
-          onEdit={() => {
-            if (selectedRule) {
-              startEdit(selectedRule);
-            }
-          }}
-        />
+        <div
+          className={`${isMobile && !detailOpen ? "hidden" : "flex"} min-h-0 flex-1 flex-col lg:flex`}
+        >
+          {isMobile && detailOpen ? (
+            <MobileDetailBar
+              title={form ? (editingRuleId ? "Edit alert rule" : "New alert rule") : "Alert rule"}
+              onBack={closeDetail}
+            />
+          ) : null}
+          <AlertRulePanel
+            mode={panelMode}
+            rule={selectedRule}
+            isEdit={editingRuleId !== null}
+            form={form}
+            vehicles={vehicles}
+            geofences={geofences}
+            canManage={canManage}
+            saving={saving}
+            error={formError}
+            onChange={changeForm}
+            onSubmit={() => void saveRule()}
+            onCancel={cancelForm}
+            onEdit={() => {
+              if (selectedRule) {
+                startEdit(selectedRule);
+              }
+            }}
+          />
+        </div>
       </main>
     </AppShell>
   );

@@ -1,0 +1,34 @@
+# SAJO VTS — MediaMTX CCTV stream relay configuration.
+#
+# MediaMTX pulls camera streams and republishes them as HLS.
+# The control API and HLS server are bound to localhost and used only by the
+# FastAPI backend proxy. Browsers get signed backend URLs, not these ports.
+# Run from the project root:
+#   mediamtx deployment/mediamtx/mediamtx.yml
+#
+# Set CCTV_RELAY_API_URL and CCTV_RELAY_HLS_URL in the backend .env when the
+# relay runs on another host or port.
+
+logLevel: info
+
+# Control API (backend only; never expose this port to browsers).
+api: yes
+apiAddress: 127.0.0.1:9997
+
+# RTSP server is internal; the backend reads HLS URLs from the HLS server.
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+
+# Internal HLS server. The backend proxies playlists and segments.
+hls: yes
+hlsAddress: 127.0.0.1:8888
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+
+# WebRTC server is disabled until a WebRTC player is added.
+webrtc: no
+
+# Paths are added at runtime through the control API by the backend.
+# Each path name is opaque (`cctv-<camera uuid>`) and pulls on demand.
+paths: {}

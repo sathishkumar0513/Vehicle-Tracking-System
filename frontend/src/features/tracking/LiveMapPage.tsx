@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, RefreshCw, TriangleAlert } from "lucide-react";
+import { Bell, Map as MapIcon, RefreshCw, TriangleAlert, Truck } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { LiveMap } from "@/features/tracking/LiveMap";
 import { formatLabel, severityClass, statusMeta } from "@/features/tracking/presentation";
 import { useTrackingSocket, type SocketStatus } from "@/hooks/useTrackingSocket";
@@ -115,6 +116,10 @@ export function LiveMapPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [mobileTab, setMobileTab] = useState<"map" | "vehicles" | "alerts">("map");
+  const isMobile = useIsMobile();
+  const activeMobileTab: "map" | "vehicles" | "alerts" =
+    mobileTab === "alerts" && !canReadAlerts ? "map" : mobileTab;
 
   useEffect(() => {
     let cancelled = false;
@@ -244,8 +249,48 @@ export function LiveMapPage() {
 
   return (
     <AppShell statusSlot={socketPill}>
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <aside className="flex max-h-56 w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r">
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <div className="flex shrink-0 border-b border-slate-200 bg-white lg:hidden" role="tablist" aria-label="Live map views">
+          {(
+            [
+              { id: "map", label: "Map", icon: <MapIcon size={15} /> },
+              { id: "vehicles", label: "Vehicles", icon: <Truck size={15} /> },
+              ...(canReadAlerts
+                ? [{ id: "alerts" as const, label: "Alerts", icon: <Bell size={15} /> }]
+                : []),
+            ] as const
+          ).map((tab) => {
+            const active = activeMobileTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMobileTab(tab.id)}
+                className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-medium transition ${
+                  active
+                    ? "border-brand-500 text-brand-700"
+                    : "border-transparent text-slate-500"
+                }`}
+              >
+                {tab.icon}
+                {tab.label}
+                {tab.id === "vehicles" ? ` (${vehicleRows.length})` : null}
+                {tab.id === "alerts" ? ` (${alerts.length})` : null}
+              </button>
+            );
+          })}
+        </div>
+        <aside
+          className={`${
+            isMobile
+              ? activeMobileTab === "vehicles"
+                ? "flex min-h-0 flex-1"
+                : "hidden"
+              : "flex max-h-56 lg:max-h-none lg:w-72"
+          } w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:border-b-0 lg:border-r`}
+        >
           <div className="border-b border-slate-100 px-4 py-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-800">Vehicles</h2>
@@ -277,7 +322,12 @@ export function LiveMapPage() {
                     <li key={row.id}>
                       <button
                         type="button"
-                        onClick={() => setSelectedVehicleId(row.id)}
+                        onClick={() => {
+                          setSelectedVehicleId(row.id);
+                          if (isMobile) {
+                            setMobileTab("map");
+                          }
+                        }}
                         className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
                           selected
                             ? "bg-brand-50 ring-1 ring-brand-100"
@@ -320,7 +370,15 @@ export function LiveMapPage() {
           </div>
         </aside>
 
-        <section className="relative h-[52vh] min-h-[320px] w-full lg:h-auto lg:min-h-0 lg:flex-1">
+        <section
+          className={`relative w-full ${
+            isMobile
+              ? activeMobileTab === "map"
+                ? "min-h-0 flex-1"
+                : "hidden"
+              : "h-[52vh] min-h-[320px] lg:h-auto lg:min-h-0 lg:flex-1"
+          }`}
+        >
           <LiveMap
             positions={positions}
             labels={registrationById}
@@ -379,7 +437,15 @@ export function LiveMapPage() {
         </section>
 
         {canReadAlerts ? (
-          <aside className="flex max-h-72 w-full shrink-0 flex-col border-t border-slate-200 bg-white lg:max-h-none lg:w-80 lg:border-l lg:border-t-0">
+          <aside
+            className={`${
+              isMobile
+                ? activeMobileTab === "alerts"
+                  ? "flex min-h-0 flex-1"
+                  : "hidden"
+                : "flex max-h-72 lg:max-h-none lg:w-80"
+            } w-full shrink-0 flex-col border-t border-slate-200 bg-white lg:border-l lg:border-t-0`}
+          >
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
                 <Bell size={15} />
@@ -410,6 +476,9 @@ export function LiveMapPage() {
                           onClick={() => {
                             if (alert.vehicleId) {
                               setSelectedVehicleId(alert.vehicleId);
+                              if (isMobile) {
+                                setMobileTab("map");
+                              }
                             }
                           }}
                           className={`w-full rounded-lg border px-3 py-2 text-left transition ${

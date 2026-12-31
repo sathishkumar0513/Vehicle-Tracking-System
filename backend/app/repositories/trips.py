@@ -12,8 +12,12 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.fleet import Vehicle
+from app.models.fleet import Driver, Vehicle
 from app.models.trips import Trip, TripEvent, TripPoint
+
+
+def _driver_join():
+    return (Driver.tenant_id == Trip.tenant_id) & (Driver.id == Trip.driver_id)
 
 
 async def get_ongoing_trip(
@@ -68,7 +72,7 @@ async def list_trips(
     to_time: datetime | None,
     limit: int,
     offset: int,
-) -> tuple[list[tuple[Trip, Vehicle]], int]:
+) -> tuple[list[tuple[Trip, Vehicle, str | None]], int]:
     conditions = _trip_filters(
         tenant_id=tenant_id,
         vehicle_id=vehicle_id,
@@ -80,34 +84,36 @@ async def list_trips(
         await session.scalar(select(func.count()).select_from(Trip).where(*conditions)) or 0
     )
     rows = await session.execute(
-        select(Trip, Vehicle)
+        select(Trip, Vehicle, Driver.full_name)
         .join(
             Vehicle,
             (Vehicle.tenant_id == Trip.tenant_id) & (Vehicle.id == Trip.vehicle_id),
         )
+        .outerjoin(Driver, _driver_join())
         .where(*conditions)
         .order_by(Trip.start_time.desc(), Trip.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    return [(row[0], row[1]) for row in rows.all()], int(total)
+    return [(row[0], row[1], row[2]) for row in rows.all()], int(total)
 
 
 async def get_trip_with_vehicle(
     session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID
-) -> tuple[Trip, Vehicle] | None:
+) -> tuple[Trip, Vehicle, str | None] | None:
     conditions = [Trip.id == trip_id, Trip.tenant_id == tenant_id]
     row = (
         await session.execute(
-            select(Trip, Vehicle)
+            select(Trip, Vehicle, Driver.full_name)
             .join(
                 Vehicle,
                 (Vehicle.tenant_id == Trip.tenant_id) & (Vehicle.id == Trip.vehicle_id),
             )
+            .outerjoin(Driver, _driver_join())
             .where(*conditions)
         )
     ).first()
-    return (row[0], row[1]) if row is not None else None
+    return (row[0], row[1], row[2]) if row is not None else None
 
 
 async def list_trip_points(

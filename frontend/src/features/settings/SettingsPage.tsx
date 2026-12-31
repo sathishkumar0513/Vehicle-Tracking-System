@@ -169,7 +169,7 @@ export function SettingsPage() {
 
   return (
     <AppShell>
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-slate-50 p-4 sm:p-6">
+      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-slate-50 p-3 sm:p-6">
         <div className="mx-auto w-full max-w-3xl space-y-6">
           <div className="flex items-center justify-between">
             <h1 className="flex items-center gap-2 text-lg font-semibold text-slate-900">
@@ -203,7 +203,7 @@ export function SettingsPage() {
             <p className="text-xs text-slate-500">Loading settings...</p>
           ) : (
             <>
-              <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
                 <div className="flex items-center gap-2">
                   <Building2 size={16} className="text-slate-500" />
                   <h2 className="text-sm font-semibold text-slate-800">Company profile</h2>

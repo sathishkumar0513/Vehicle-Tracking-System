@@ -25,15 +25,22 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import api_error
+from app.core.request_meta import RequestMeta
+from app.models.fleet import Driver
 from app.models.trips import Trip, TripEvent, TripPoint
+from app.repositories import audit as audit_repo
+from app.repositories import drivers as drivers_repo
 from app.repositories import fleet as fleet_repo
 from app.repositories import trips as repo
 from app.schemas.common import Page
 from app.schemas.trip import (
     TRIP_STATUSES,
+    TripAssignRequest,
+    TripCreate,
     TripDetailRead,
     TripEventRead,
     TripPointRead,
@@ -366,12 +373,14 @@ async def close_ongoing_trip_for_vehicle(
     return True
 
 
-def _to_trip_read(trip: Trip, vehicle) -> TripRead:
+def _to_trip_read(trip: Trip, vehicle, driver_name: str | None = None) -> TripRead:
     return TripRead(
         id=trip.id,
         vehicle_id=trip.vehicle_id,
         registration_number=vehicle.registration_number,
         device_id=trip.device_id,
+        driver_id=trip.driver_id,
+        driver_name=driver_name,
         status=trip.status,
         start_time=trip.start_time,
         end_time=trip.end_time,
@@ -435,21 +444,206 @@ async def list_trips(
         offset=(page - 1) * page_size,
     )
     return Page(
-        items=[_to_trip_read(trip, vehicle) for trip, vehicle in rows],
+        items=[_to_trip_read(trip, vehicle, driver_name) for trip, vehicle, driver_name in rows],
         total=total,
         page=page,
         page_size=page_size,
     )
 
 
+async def _active_driver(
+    session: AsyncSession, driver_id: uuid.UUID, *, tenant_id: uuid.UUID
+) -> Driver:
+    driver = await drivers_repo.get_driver(session, tenant_id=tenant_id, driver_id=driver_id)
+    if driver is None:
+        raise api_error(404, "not_found", "Driver not found.")
+    if driver.status != "active":
+        raise api_error(
+            409,
+            "driver_not_active",
+            "Only active drivers can be assigned to a trip.",
+        )
+    return driver
+
+
+async def create_manual_trip(
+    session: AsyncSession,
+    payload: TripCreate,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    meta: RequestMeta,
+) -> TripRead:
+    """Create a completed manual trip record with optional driver and vehicle."""
+    vehicle = await fleet_repo.get_vehicle(session, payload.vehicle_id, tenant_id=tenant_id)
+    if vehicle is None:
+        raise api_error(404, "not_found", "Vehicle not found.")
+    driver: Driver | None = None
+    if payload.driver_id is not None:
+        driver = await _active_driver(session, payload.driver_id, tenant_id=tenant_id)
+
+    start_time = _utc(payload.start_time)
+    end_time = _utc(payload.end_time)
+    if end_time <= start_time:
+        raise api_error(400, "invalid_time_range", "End time must be later than start time.")
+    now = datetime.now(timezone.utc)
+    trip = Trip(
+        tenant_id=tenant_id,
+        vehicle_id=vehicle.id,
+        device_id=None,
+        driver_id=driver.id if driver is not None else None,
+        status="completed",
+        start_time=start_time,
+        end_time=end_time,
+        distance_km=0.0,
+        duration_seconds=int(round((end_time - start_time).total_seconds())),
+        moving_seconds=0,
+        stoppage_seconds=0,
+        detection_meta={"manual": True},
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(trip)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise api_error(
+            409, "trip_conflict", "The manual trip could not be created."
+        ) from None
+    await session.refresh(trip)
+
+    await _add_event(
+        session,
+        trip,
+        event_type="start",
+        occurred_at=start_time,
+        position_id=None,
+        details={"source": "manual"},
+    )
+    await _add_event(
+        session,
+        trip,
+        event_type="end",
+        occurred_at=end_time,
+        position_id=None,
+        details={"source": "manual"},
+    )
+    await session.flush()
+
+    await audit_repo.add_audit_log(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="trip.create_manual",
+        resource_type="trip",
+        resource_id=str(trip.id),
+        after={
+            "vehicle_id": str(vehicle.id),
+            "vehicle_registration_number": vehicle.registration_number,
+            "driver_id": str(driver.id) if driver is not None else None,
+            "driver_name": driver.full_name if driver is not None else None,
+            "start_time": start_time.isoformat(),
+            "end_time": end_time.isoformat(),
+            "status": trip.status,
+        },
+        meta=meta,
+    )
+    return _to_trip_read(trip, vehicle, driver.full_name if driver is not None else None)
+
+
+async def assign_trip(
+    session: AsyncSession,
+    trip_id: uuid.UUID,
+    payload: TripAssignRequest,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    meta: RequestMeta,
+) -> TripRead:
+    """Assign a driver and/or vehicle to an existing trip."""
+    row = await repo.get_trip_with_vehicle(session, trip_id=trip_id, tenant_id=tenant_id)
+    if row is None:
+        raise api_error(404, "not_found", "Trip not found.")
+    trip, vehicle, driver_name = row
+    before = {
+        "vehicle_id": str(trip.vehicle_id),
+        "driver_id": str(trip.driver_id) if trip.driver_id else None,
+    }
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise api_error(400, "no_changes", "Provide a driver or a vehicle to assign.")
+
+    if "vehicle_id" in changes:
+        new_vehicle = await fleet_repo.get_vehicle(
+            session, changes.pop("vehicle_id"), tenant_id=tenant_id
+        )
+        if new_vehicle is None:
+            raise api_error(404, "not_found", "Vehicle not found.")
+        if new_vehicle.id != trip.vehicle_id:
+            if trip.status == "ongoing":
+                other = await repo.get_ongoing_trip(
+                    session, tenant_id=tenant_id, vehicle_id=new_vehicle.id
+                )
+                if other is not None and other.id != trip.id:
+                    raise api_error(
+                        409,
+                        "vehicle_has_ongoing_trip",
+                        "This vehicle already has an ongoing trip.",
+                    )
+            trip.vehicle_id = new_vehicle.id
+            vehicle = new_vehicle
+
+    if "driver_id" in changes:
+        new_driver_id = changes.pop("driver_id")
+        if new_driver_id is None:
+            trip.driver_id = None
+            driver_name = None
+        else:
+            driver = await _active_driver(session, new_driver_id, tenant_id=tenant_id)
+            trip.driver_id = driver.id
+            driver_name = driver.full_name
+
+    now = datetime.now(timezone.utc)
+    trip.updated_at = now
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise api_error(
+            409,
+            "vehicle_has_ongoing_trip",
+            "This vehicle already has an ongoing trip.",
+        ) from None
+    await session.refresh(trip)
+
+    await audit_repo.add_audit_log(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="trip.assign",
+        resource_type="trip",
+        resource_id=str(trip.id),
+        before=before,
+        after={
+            "vehicle_id": str(vehicle.id),
+            "vehicle_registration_number": vehicle.registration_number,
+            "driver_id": str(trip.driver_id) if trip.driver_id else None,
+            "driver_name": driver_name,
+        },
+        meta=meta,
+    )
+    return _to_trip_read(trip, vehicle, driver_name)
+
+
 async def get_trip_detail(session: AsyncSession, *, trip_id: uuid.UUID, tenant_id: uuid.UUID) -> TripDetailRead:
     row = await repo.get_trip_with_vehicle(session, trip_id=trip_id, tenant_id=tenant_id)
     if row is None:
         raise api_error(404, "not_found", "Trip not found.")
-    trip, vehicle = row
+    trip, vehicle, driver_name = row
     points = await repo.list_trip_points(session, trip_id=trip.id, tenant_id=tenant_id)
     events = await repo.list_trip_events(session, trip_id=trip.id, tenant_id=tenant_id)
-    base = _to_trip_read(trip, vehicle)
+    base = _to_trip_read(trip, vehicle, driver_name)
     return TripDetailRead(
         **base.model_dump(),
         points=[

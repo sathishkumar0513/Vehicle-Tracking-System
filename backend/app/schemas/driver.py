@@ -47,6 +47,10 @@ class DriverUpdate(BaseModel):
         return normalized
 
 
+class DriverAssignRequest(BaseModel):
+    vehicle_id: uuid.UUID
+
+
 class DriverRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -57,5 +61,7 @@ class DriverRead(BaseModel):
     license_expiry: date | None
     status: str
     notes: str | None
+    vehicle_id: uuid.UUID | None
+    vehicle_registration_number: str | None
     created_at: datetime
     updated_at: datetime

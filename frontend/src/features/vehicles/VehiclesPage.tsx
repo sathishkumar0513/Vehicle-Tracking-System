@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw, TriangleAlert, Truck } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { MobileDetailBar } from "@/components/MobileDetailBar";
 import { Pagination } from "@/components/Pagination";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { VehiclePanel } from "@/features/vehicles/VehiclePanel";
 import {
   VEHICLE_STATUSES,
@@ -265,11 +267,21 @@ export function VehiclesPage() {
   };
 
   const panelMode = form ? "form" : selectedVehicle ? "view" : "empty";
+  const isMobile = useIsMobile();
+  const detailOpen = panelMode !== "empty";
+  const closeDetail = () => {
+    if (form) {
+      cancelForm();
+    }
+    setSelectedVehicleId(null);
+  };
 
   return (
     <AppShell>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:w-[30rem] lg:border-b-0 lg:border-r">
+        <section
+          className={`${isMobile && detailOpen ? "hidden" : "flex"} w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:flex lg:w-[30rem] lg:border-b-0 lg:border-r`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <Truck size={15} />
@@ -492,26 +504,36 @@ export function VehiclesPage() {
           />
         </section>
 
-        <VehiclePanel
-          mode={panelMode}
-          vehicle={selectedVehicle}
-          isEdit={editingVehicleId !== null}
-          form={form}
-          categories={categories}
-          canManage={canManage}
-          saving={saving}
-          error={formError}
-          onChange={(patch) =>
-            setForm((current) => (current ? { ...current, ...patch } : current))
-          }
-          onSubmit={() => void saveVehicle()}
-          onCancel={cancelForm}
-          onEdit={() => {
-            if (selectedVehicle) {
-              startEdit(selectedVehicle);
+        <div
+          className={`${isMobile && !detailOpen ? "hidden" : "flex"} min-h-0 flex-1 flex-col lg:flex`}
+        >
+          {isMobile && detailOpen ? (
+            <MobileDetailBar
+              title={form ? (editingVehicleId ? "Edit vehicle" : "New vehicle") : "Vehicle"}
+              onBack={closeDetail}
+            />
+          ) : null}
+          <VehiclePanel
+            mode={panelMode}
+            vehicle={selectedVehicle}
+            isEdit={editingVehicleId !== null}
+            form={form}
+            categories={categories}
+            canManage={canManage}
+            saving={saving}
+            error={formError}
+            onChange={(patch) =>
+              setForm((current) => (current ? { ...current, ...patch } : current))
             }
-          }}
-        />
+            onSubmit={() => void saveVehicle()}
+            onCancel={cancelForm}
+            onEdit={() => {
+              if (selectedVehicle) {
+                startEdit(selectedVehicle);
+              }
+            }}
+          />
+        </div>
       </main>
     </AppShell>
   );

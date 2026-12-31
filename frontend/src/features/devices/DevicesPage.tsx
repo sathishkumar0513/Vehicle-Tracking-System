@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Cpu, Plus, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
+import { MobileDetailBar } from "@/components/MobileDetailBar";
 import { Pagination } from "@/components/Pagination";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { DevicePanel } from "@/features/devices/DevicePanel";
 import {
   DEVICE_STATUSES,
@@ -333,11 +335,21 @@ export function DevicesPage() {
   };
 
   const panelMode = form ? "form" : selectedDevice ? "view" : "empty";
+  const isMobile = useIsMobile();
+  const detailOpen = panelMode !== "empty";
+  const closeDetail = () => {
+    if (form) {
+      cancelForm();
+    }
+    setSelectedDeviceId(null);
+  };
 
   return (
     <AppShell>
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section className="flex w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:w-[30rem] lg:border-b-0 lg:border-r">
+        <section
+          className={`${isMobile && detailOpen ? "hidden" : "flex"} w-full shrink-0 flex-col border-b border-slate-200 bg-white lg:flex lg:w-[30rem] lg:border-b-0 lg:border-r`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
               <Cpu size={15} />
@@ -475,37 +487,47 @@ export function DevicesPage() {
           />
         </section>
 
-        <DevicePanel
-          mode={panelMode}
-          device={selectedDevice}
-          isEdit={editingDeviceId !== null}
-          form={form}
-          canManage={canManage}
-          canAssign={canAssign}
-          assignableVehicles={assignableVehicles}
-          saving={saving}
-          error={formError}
-          assigning={assigning}
-          assignmentError={assignmentError}
-          assignments={assignments}
-          assignmentsLoading={assignmentsLoading}
-          assignmentsError={assignmentsError}
-          health={health}
-          healthLoading={healthLoading}
-          healthError={healthError}
-          onChange={(patch) =>
-            setForm((current) => (current ? { ...current, ...patch } : current))
-          }
-          onSubmit={() => void saveDevice()}
-          onCancel={cancelForm}
-          onEdit={() => {
-            if (selectedDevice) {
-              startEdit(selectedDevice);
+        <div
+          className={`${isMobile && !detailOpen ? "hidden" : "flex"} min-h-0 flex-1 flex-col lg:flex`}
+        >
+          {isMobile && detailOpen ? (
+            <MobileDetailBar
+              title={form ? (editingDeviceId ? "Edit device" : "Register device") : "Device"}
+              onBack={closeDetail}
+            />
+          ) : null}
+          <DevicePanel
+            mode={panelMode}
+            device={selectedDevice}
+            isEdit={editingDeviceId !== null}
+            form={form}
+            canManage={canManage}
+            canAssign={canAssign}
+            assignableVehicles={assignableVehicles}
+            saving={saving}
+            error={formError}
+            assigning={assigning}
+            assignmentError={assignmentError}
+            assignments={assignments}
+            assignmentsLoading={assignmentsLoading}
+            assignmentsError={assignmentsError}
+            health={health}
+            healthLoading={healthLoading}
+            healthError={healthError}
+            onChange={(patch) =>
+              setForm((current) => (current ? { ...current, ...patch } : current))
             }
-          }}
-          onAssign={(vehicleId) => void assign(vehicleId)}
-          onUnassign={() => void unassign()}
-        />
+            onSubmit={() => void saveDevice()}
+            onCancel={cancelForm}
+            onEdit={() => {
+              if (selectedDevice) {
+                startEdit(selectedDevice);
+              }
+            }}
+            onAssign={(vehicleId) => void assign(vehicleId)}
+            onUnassign={() => void unassign()}
+          />
+        </div>
       </main>
     </AppShell>
   );

@@ -20,6 +20,8 @@ TRIP_FIELDS = {
     "vehicle_id",
     "registration_number",
     "device_id",
+    "driver_id",
+    "driver_name",
     "status",
     "start_time",
     "end_time",

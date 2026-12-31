@@ -8,6 +8,13 @@ import type {
   CompanySettingsUpdatePayload,
   CompanyUpdatePayload,
   CompanyUserRead,
+  CctvCamera,
+  CctvCameraCreatePayload,
+  CctvCameraLive,
+  CctvCameraPayload,
+  CctvRecording,
+  CctvRecordingPayload,
+  CctvRecordingPlayback,
   CurrentPositionRead,
   Device,
   DeviceAssignmentRead,
@@ -29,6 +36,8 @@ import type {
   ReportExportRead,
   Page,
   RoleRead,
+  TripAssignPayload,
+  TripCreatePayload,
   TripDetailRead,
   TripRead,
   TripReportRow,
@@ -319,6 +328,17 @@ export function archiveDriver(driverId: string): Promise<void> {
   return apiRequest<void>(`/drivers/${driverId}`, { method: "DELETE" });
 }
 
+export function assignDriver(driverId: string, vehicleId: string): Promise<Driver> {
+  return apiRequest<Driver>(`/drivers/${driverId}/assign`, {
+    method: "POST",
+    body: { vehicle_id: vehicleId },
+  });
+}
+
+export function unassignDriver(driverId: string): Promise<void> {
+  return apiRequest<void>(`/drivers/${driverId}/unassign`, { method: "POST" });
+}
+
 export interface ReportRangeParams {
   startDate: string;
   endDate: string;
@@ -420,6 +440,107 @@ export function fetchDeviceAssignments(deviceId: string): Promise<DeviceAssignme
 
 export function fetchDeviceHealth(deviceId: string): Promise<DeviceHealthResponse> {
   return apiRequest<DeviceHealthResponse>(`/devices/${deviceId}/health`);
+}
+
+export interface CctvCameraListParams {
+  search?: string;
+  status?: string;
+  vehicleId?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchCctvCameras({
+  search,
+  status,
+  vehicleId,
+  page = 1,
+  pageSize = 25,
+}: CctvCameraListParams = {}): Promise<Page<CctvCamera>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (search) {
+    params.set("search", search);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  if (vehicleId) {
+    params.set("vehicle_id", vehicleId);
+  }
+  return apiRequest<Page<CctvCamera>>(`/cctv/cameras?${params.toString()}`);
+}
+
+export function createCctvCamera(payload: CctvCameraCreatePayload): Promise<CctvCamera> {
+  return apiRequest<CctvCamera>("/cctv/cameras", { method: "POST", body: payload });
+}
+
+export function updateCctvCamera(
+  cameraId: string,
+  payload: CctvCameraPayload,
+): Promise<CctvCamera> {
+  return apiRequest<CctvCamera>(`/cctv/cameras/${cameraId}`, { method: "PATCH", body: payload });
+}
+
+export function archiveCctvCamera(cameraId: string): Promise<void> {
+  return apiRequest<void>(`/cctv/cameras/${cameraId}`, { method: "DELETE" });
+}
+
+export function fetchCctvCameraLive(cameraId: string): Promise<CctvCameraLive> {
+  return apiRequest<CctvCameraLive>(`/cctv/cameras/${cameraId}/live`);
+}
+
+export interface CctvRecordingListParams {
+  cameraId?: string;
+  vehicleId?: string;
+  status?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export function fetchCctvRecordings({
+  cameraId,
+  vehicleId,
+  status,
+  from,
+  to,
+  page = 1,
+  pageSize = 25,
+}: CctvRecordingListParams = {}): Promise<Page<CctvRecording>> {
+  const params = new URLSearchParams();
+  params.set("page", String(page));
+  params.set("page_size", String(pageSize));
+  if (cameraId) {
+    params.set("camera_id", cameraId);
+  }
+  if (vehicleId) {
+    params.set("vehicle_id", vehicleId);
+  }
+  if (status) {
+    params.set("status", status);
+  }
+  if (from) {
+    params.set("from", from);
+  }
+  if (to) {
+    params.set("to", to);
+  }
+  return apiRequest<Page<CctvRecording>>(`/cctv/recordings?${params.toString()}`);
+}
+
+export function createCctvRecording(payload: CctvRecordingPayload): Promise<CctvRecording> {
+  return apiRequest<CctvRecording>("/cctv/recordings", { method: "POST", body: payload });
+}
+
+export function fetchRecordingPlayback(recordingId: string): Promise<CctvRecordingPlayback> {
+  return apiRequest<CctvRecordingPlayback>(`/cctv/recordings/${recordingId}/playback`);
+}
+
+export function deleteCctvRecording(recordingId: string): Promise<void> {
+  return apiRequest<void>(`/cctv/recordings/${recordingId}`, { method: "DELETE" });
 }
 
 export function fetchUsers(): Promise<CompanyUserRead[]> {
@@ -598,6 +719,17 @@ export function fetchTrips({
 
 export function fetchTripDetail(tripId: string): Promise<TripDetailRead> {
   return apiRequest<TripDetailRead>(`/trips/${tripId}`);
+}
+
+export function createTrip(payload: TripCreatePayload): Promise<TripRead> {
+  return apiRequest<TripRead>("/trips", { method: "POST", body: payload });
+}
+
+export function assignTrip(tripId: string, payload: TripAssignPayload): Promise<TripRead> {
+  return apiRequest<TripRead>(`/trips/${tripId}/assign`, {
+    method: "POST",
+    body: payload,
+  });
 }
 
 export function trackingWebSocketUrl(): string {

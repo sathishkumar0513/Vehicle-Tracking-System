@@ -22,6 +22,20 @@ body {
   margin: 0;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (max-width: 1023px) {
+  .leaflet-control-zoom a {
+    width: 34px;
+    height: 34px;
+    line-height: 34px;
+  }
 }
 
 .leaflet-container {
@@ -37,9 +51,252 @@ body {
   font-size: 11px;
   font-weight: 600;
   color: #0f172a;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
+  box-shadow: 1px 1px 2px rgba(15, 23, 42, 0.18);
 }
 
 .leaflet-tooltip.vehicle-label::before {
   display: none;
+}
+
+/* Dark mode: remap the light palette classes used across the app. */
+html.dark {
+  color-scheme: dark;
+}
+
+html.dark body {
+  background-color: #0b1220;
+  color: #e2e8f0;
+}
+
+/* Surfaces */
+html.dark .bg-white {
+  background-color: #0f1a2b;
+}
+html.dark .bg-slate-50 {
+  background-color: #131d30;
+}
+html.dark .bg-slate-100 {
+  background-color: #0b1220;
+}
+html.dark .bg-slate-200 {
+  background-color: #1b2940;
+}
+html.dark .bg-slate-300 {
+  background-color: #33465f;
+}
+html.dark .bg-slate-50\/60 {
+  background-color: rgba(19, 29, 48, 0.6);
+}
+html.dark .bg-white\/90 {
+  background-color: rgba(15, 26, 43, 0.9);
+}
+html.dark .bg-white\/95 {
+  background-color: rgba(15, 26, 43, 0.95);
+}
+html.dark .bg-white\/70 {
+  background-color: rgba(15, 26, 43, 0.75);
+}
+html.dark .bg-brand-50 {
+  background-color: #152b45;
+}
+html.dark .bg-brand-50\/60 {
+  background-color: rgba(21, 43, 69, 0.6);
+}
+html.dark .bg-brand-100 {
+  background-color: #1a3757;
+}
+
+/* Borders */
+html.dark .border-slate-100 {
+  border-color: #1b2940;
+}
+html.dark .border-slate-200 {
+  border-color: #243349;
+}
+html.dark .border-slate-300 {
+  border-color: #5c718c;
+}
+html.dark .border-slate-700 {
+  border-color: #3a4d69;
+}
+html.dark .border-brand-100 {
+  border-color: #1e3c5f;
+}
+html.dark .border-brand-200 {
+  border-color: #2a5480;
+}
+
+/* Text */
+html.dark .text-slate-900 {
+  color: #e6edf7;
+}
+html.dark .text-slate-800 {
+  color: #e2e8f0;
+}
+html.dark .text-slate-700 {
+  color: #cbd5e1;
+}
+html.dark .text-slate-600 {
+  color: #a9b8cc;
+}
+html.dark .text-slate-500 {
+  color: #8c9db3;
+}
+html.dark .text-slate-400 {
+  color: #7d8fa6;
+}
+html.dark .text-slate-300 {
+  color: #6b7f99;
+}
+html.dark .text-slate-200 {
+  color: #cbd5e1;
+}
+html.dark .text-brand-900 {
+  color: #dbeafe;
+}
+html.dark .text-brand-700 {
+  color: #9cc4f2;
+}
+html.dark .text-brand-600 {
+  color: #7fb0ea;
+}
+html.dark .text-brand-500 {
+  color: #6aa4e6;
+}
+
+/* Rings */
+html.dark .ring-brand-100 {
+  --tw-ring-color: #23486f;
+}
+
+/* Status colors: rose */
+html.dark .bg-rose-50 {
+  background-color: #351821;
+}
+html.dark .bg-rose-100 {
+  background-color: #4a1f2a;
+}
+html.dark .border-rose-200 {
+  border-color: #6e2d3b;
+}
+html.dark .text-rose-500 {
+  color: #fb7185;
+}
+html.dark .text-rose-700 {
+  color: #fda4af;
+}
+html.dark .text-rose-800 {
+  color: #fecdd3;
+}
+
+/* Status colors: emerald */
+html.dark .bg-emerald-50 {
+  background-color: #0f2a23;
+}
+html.dark .bg-emerald-100 {
+  background-color: #133a30;
+}
+html.dark .border-emerald-200 {
+  border-color: #1e5a49;
+}
+html.dark .text-emerald-700 {
+  color: #6ee7b7;
+}
+html.dark .text-emerald-800 {
+  color: #a7f3d0;
+}
+
+/* Status colors: amber */
+html.dark .bg-amber-50 {
+  background-color: #2f2412;
+}
+html.dark .bg-amber-100 {
+  background-color: #3d2e14;
+}
+html.dark .border-amber-200 {
+  border-color: #6b4d1a;
+}
+html.dark .text-amber-700 {
+  color: #fcd34d;
+}
+html.dark .text-amber-800 {
+  color: #fde68a;
+}
+
+/* Status colors: sky */
+html.dark .bg-sky-100 {
+  background-color: #0f2f45;
+}
+html.dark .text-sky-800 {
+  color: #7dd3fc;
+}
+
+/* Hover, focus and disabled states */
+html.dark .hover\:bg-slate-50:hover {
+  background-color: #1a2639;
+}
+html.dark .hover\:bg-slate-100:hover {
+  background-color: #1f2d42;
+}
+html.dark .hover\:bg-slate-800:hover {
+  background-color: #243349;
+}
+html.dark .hover\:bg-rose-50:hover {
+  background-color: #421c27;
+}
+html.dark .hover\:bg-emerald-100:hover {
+  background-color: #173f35;
+}
+html.dark .hover\:bg-white:hover {
+  background-color: #17243a;
+}
+html.dark .hover\:text-slate-800:hover {
+  color: #f1f5f9;
+}
+html.dark .focus\:border-brand-500:focus {
+  border-color: #5b9be6;
+}
+html.dark .focus\:ring-brand-100:focus {
+  --tw-ring-color: #3f7fcc;
+}
+html.dark ::placeholder {
+  color: #8c9db3;
+  opacity: 1;
+}
+html.dark .disabled\:bg-slate-100:disabled {
+  background-color: #16233a;
+}
+html.dark .disabled\:bg-slate-50:disabled {
+  background-color: #131d30;
+}
+
+/* Leaflet map controls and popups */
+html.dark .leaflet-container {
+  background: #0d1726;
+}
+html.dark .leaflet-bar a,
+html.dark .leaflet-control-attribution {
+  background-color: #0f1a2b;
+  color: #a9b8cc;
+  border-color: #243349;
+}
+html.dark .leaflet-bar a:hover {
+  background-color: #1a2639;
+}
+html.dark .leaflet-bar a.leaflet-disabled {
+  background-color: #131d30;
+  color: #5f728a;
+}
+html.dark .leaflet-control-attribution a {
+  color: #7fb0ea;
+}
+html.dark .leaflet-popup-content-wrapper,
+html.dark .leaflet-popup-tip {
+  background: #0f1a2b;
+  color: #e2e8f0;
+}
+html.dark .leaflet-tooltip.vehicle-label {
+  background: rgba(15, 26, 43, 0.95);
+  border-color: #33465f;
+  color: #e2e8f0;
 }

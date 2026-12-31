@@ -13,6 +13,7 @@ from app.core.request_meta import RequestMeta
 from app.models.fleet import Driver
 from app.repositories import audit as audit_repo
 from app.repositories import drivers as repo
+from app.repositories import fleet as fleet_repo
 from app.schemas.common import Page
 from app.schemas.driver import DriverCreate, DriverRead, DriverUpdate
 
@@ -25,10 +26,11 @@ def _driver_snapshot(driver: Driver) -> dict[str, object]:
         "license_expiry": driver.license_expiry.isoformat() if driver.license_expiry else None,
         "status": driver.status,
         "notes": driver.notes,
+        "vehicle_id": str(driver.vehicle_id) if driver.vehicle_id else None,
     }
 
 
-def _to_read(driver: Driver) -> DriverRead:
+def _to_read(driver: Driver, registration_number: str | None = None) -> DriverRead:
     return DriverRead(
         id=driver.id,
         full_name=driver.full_name,
@@ -37,9 +39,22 @@ def _to_read(driver: Driver) -> DriverRead:
         license_expiry=driver.license_expiry,
         status=driver.status,
         notes=driver.notes,
+        vehicle_id=driver.vehicle_id,
+        vehicle_registration_number=registration_number,
         created_at=driver.created_at,
         updated_at=driver.updated_at,
     )
+
+
+async def _registration_for(
+    session: AsyncSession, driver: Driver, *, tenant_id: uuid.UUID
+) -> str | None:
+    if driver.vehicle_id is None:
+        return None
+    vehicle = await fleet_repo.get_vehicle(
+        session, driver.vehicle_id, tenant_id=tenant_id, include_archived=True
+    )
+    return vehicle.registration_number if vehicle is not None else None
 
 
 async def list_drivers(
@@ -60,7 +75,7 @@ async def list_drivers(
         offset=(page - 1) * page_size,
     )
     return Page(
-        items=[_to_read(driver) for driver in rows],
+        items=[_to_read(driver, registration) for driver, registration in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -70,10 +85,11 @@ async def list_drivers(
 async def get_driver(
     session: AsyncSession, *, tenant_id: uuid.UUID, driver_id: uuid.UUID
 ) -> DriverRead:
-    driver = await repo.get_driver(session, tenant_id=tenant_id, driver_id=driver_id)
-    if driver is None:
+    row = await repo.get_driver_with_vehicle(session, tenant_id=tenant_id, driver_id=driver_id)
+    if row is None:
         raise api_error(404, "not_found", "Driver not found.")
-    return _to_read(driver)
+    driver, registration = row
+    return _to_read(driver, registration)
 
 
 async def create_driver(
@@ -177,7 +193,108 @@ async def update_driver(
         after=_driver_snapshot(driver),
         meta=meta,
     )
-    return _to_read(driver)
+    return _to_read(driver, await _registration_for(session, driver, tenant_id=tenant_id))
+
+
+async def assign_driver(
+    session: AsyncSession,
+    driver_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    meta: RequestMeta,
+) -> DriverRead:
+    driver = await repo.get_driver(session, tenant_id=tenant_id, driver_id=driver_id)
+    if driver is None:
+        raise api_error(404, "not_found", "Driver not found.")
+    if driver.status != "active":
+        raise api_error(
+            409, "driver_not_active", "Only active drivers can be assigned to a vehicle."
+        )
+    vehicle = await fleet_repo.get_vehicle(session, vehicle_id, tenant_id=tenant_id)
+    if vehicle is None:
+        raise api_error(404, "not_found", "Vehicle not found.")
+
+    if driver.vehicle_id is not None:
+        if driver.vehicle_id == vehicle.id:
+            return _to_read(driver, vehicle.registration_number)
+        current = await fleet_repo.get_vehicle(
+            session, driver.vehicle_id, tenant_id=tenant_id, include_archived=True
+        )
+        raise api_error(
+            409,
+            "driver_already_assigned",
+            "This driver is already assigned to a vehicle. Unassign the driver first.",
+            details={
+                "vehicle_id": str(driver.vehicle_id),
+                "vehicle_registration_number": current.registration_number if current else None,
+            },
+        )
+
+    driver.vehicle_id = vehicle.id
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise api_error(
+            409,
+            "assignment_conflict",
+            "The driver or vehicle could not be assigned.",
+        ) from None
+    await session.refresh(driver)
+
+    await audit_repo.add_audit_log(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="driver.assign",
+        resource_type="driver",
+        resource_id=str(driver.id),
+        before={"vehicle_id": None},
+        after={
+            "vehicle_id": str(vehicle.id),
+            "vehicle_registration_number": vehicle.registration_number,
+        },
+        meta=meta,
+    )
+    return _to_read(driver, vehicle.registration_number)
+
+
+async def unassign_driver(
+    session: AsyncSession,
+    driver_id: uuid.UUID,
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    meta: RequestMeta,
+) -> None:
+    driver = await repo.get_driver(session, tenant_id=tenant_id, driver_id=driver_id)
+    if driver is None:
+        raise api_error(404, "not_found", "Driver not found.")
+    if driver.vehicle_id is None:
+        raise api_error(404, "not_assigned", "This driver is not assigned to a vehicle.")
+    old_vehicle_id = driver.vehicle_id
+    vehicle = await fleet_repo.get_vehicle(
+        session, old_vehicle_id, tenant_id=tenant_id, include_archived=True
+    )
+    driver.vehicle_id = None
+    await session.flush()
+
+    await audit_repo.add_audit_log(
+        session,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        action="driver.unassign",
+        resource_type="driver",
+        resource_id=str(driver.id),
+        before={
+            "vehicle_id": str(old_vehicle_id),
+            "vehicle_registration_number": vehicle.registration_number if vehicle else None,
+        },
+        after={"vehicle_id": None},
+        meta=meta,
+    )
 
 
 async def archive_driver(

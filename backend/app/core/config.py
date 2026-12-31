@@ -83,6 +83,14 @@ class Settings(BaseSettings):
     storage_secret_access_key: str = ""
     storage_signed_url_expiry_seconds: int = 300
 
+    # Vehicle CCTV live stream relay (MediaMTX control API, server side only).
+    cctv_relay_api_url: str = "http://127.0.0.1:9997"
+    # Internal HLS server used by the backend proxy. Never sent to browsers.
+    cctv_relay_hls_url: str = "http://127.0.0.1:8888"
+    cctv_relay_timeout_seconds: float = 5.0
+    # Lifetime of a signed live link. The player refreshes it automatically.
+    cctv_live_token_ttl_seconds: int = 300
+
 
 @lru_cache
 def get_settings() -> Settings:

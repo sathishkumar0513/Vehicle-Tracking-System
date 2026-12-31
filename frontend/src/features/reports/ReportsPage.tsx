@@ -205,8 +205,8 @@ export function ReportsPage() {
 
   return (
     <AppShell>
-      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-end gap-3">
+      <main className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 sm:p-6">
+        <div className="mb-4 flex flex-wrap items-end gap-2 sm:gap-3">
           <label className="text-xs font-medium text-slate-700">
             Start date
             <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className={`${INPUT_CLASS} mt-1`} />
@@ -219,7 +219,7 @@ export function ReportsPage() {
             type="button"
             onClick={() => void load()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-xs font-medium text-white transition hover:bg-brand-600 disabled:opacity-50"
+            className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-xs font-medium text-white transition hover:bg-brand-600 disabled:opacity-50 sm:flex-none"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             Run reports
@@ -228,7 +228,7 @@ export function ReportsPage() {
             type="button"
             onClick={() => void handleExport()}
             disabled={exporting}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 sm:flex-none"
           >
             Export CSV
           </button>
@@ -242,9 +242,9 @@ export function ReportsPage() {
         ) : null}
 
         {canExport ? (
-          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <section className="mb-6 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
             <div className="flex flex-wrap items-end gap-3">
-              <div className="mr-auto">
+              <div className="w-full sm:mr-auto sm:w-auto">
                 <h2 className="text-sm font-semibold text-slate-800">Export geofence events</h2>
                 <p className="text-xs text-slate-500">
                   Uses the date range above. Leave geofence empty to export all geofences.
@@ -504,7 +504,7 @@ interface ReportTableProps<T> {
 
 function ReportTable<T>({ title, rows, empty, header, renderRow }: ReportTableProps<T>) {
   return (
-    <section className="mb-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <section className="mb-4 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:mb-6 sm:p-4">
       <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
       <div className="mt-3 overflow-x-auto">
         <table className="min-w-full text-sm">

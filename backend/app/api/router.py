@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api import (
     alerts,
     auth,
+    cctv,
     companies,
     devices,
     drivers,
@@ -25,6 +26,7 @@ api_router.include_router(companies.router)
 api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(vehicles.router)
+api_router.include_router(cctv.router)
 api_router.include_router(drivers.router)
 api_router.include_router(geofences.router)
 api_router.include_router(reports.router)

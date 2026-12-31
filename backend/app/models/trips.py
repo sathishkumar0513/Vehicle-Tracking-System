@@ -43,9 +43,15 @@ class Trip(Base):
             name="fk_trips_device_tenant",
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "driver_id"],
+            ["drivers.tenant_id", "drivers.id"],
+            name="fk_trips_driver_tenant",
+        ),
         UniqueConstraint("tenant_id", "id", name="uq_trips_tenant_scope_id"),
         Index("ix_trips_tenant_start", "tenant_id", "start_time"),
         Index("ix_trips_tenant_vehicle_start", "tenant_id", "vehicle_id", "start_time"),
+        Index("ix_trips_tenant_driver", "tenant_id", "driver_id"),
         Index("ix_trips_tenant_status", "tenant_id", "status"),
         Index(
             "uq_trips_ongoing_vehicle",
@@ -60,7 +66,8 @@ class Trip(Base):
     )
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     vehicle_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    device_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    driver_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'ongoing'"))
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     end_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

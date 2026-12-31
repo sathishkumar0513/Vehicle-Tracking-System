@@ -35,6 +35,7 @@ async def test_invite_list_update_and_remove_user(client, platform_admin):
     viewer_headers = bearer(viewer_session["access_token"])
     assert viewer_session["permissions"] == [
         "alerts.read",
+        "cctv.read",
         "reports.read",
         "tracking.read",
         "trips.read",

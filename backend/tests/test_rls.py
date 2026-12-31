@@ -46,6 +46,8 @@ async def test_runtime_role_is_restricted_and_tables_have_rls(client, platform_a
         "security_events",
         "audit_logs",
         "vehicles",
+        "cctv_cameras",
+        "cctv_recordings",
         "gps_devices",
         "device_assignments",
         "device_health",
