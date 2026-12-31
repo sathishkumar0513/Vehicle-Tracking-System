@@ -2,16 +2,16 @@
 
 <p align="center">
 &#x20; \<strong>Commercial Multi-Tenant GPS Fleet Tracking SaaS Platform\</strong>
-\</p>
+</p>
 
 <p align="center">
 &#x20; Built for Indian fleet operators, transport companies, school buses, commercial vehicles and logistics businesses.
-\</p>
+</p>
 
 <p align="center">
 &#x20; \<a href="[https://github.com/sathishkumar0513/Vehicle-Tracking-System](https://github.com/sathishkumar0513/Vehicle-Tracking-System)">GitHub Repository\</a> ·
 &#x20; \<a href="[https://sathishkumar0513.github.io/Vehicle-Tracking-System/](https://sathishkumar0513.github.io/Vehicle-Tracking-System/)">Live Interactive Demo\</a>
-\</p>
+</p>
 
 ---
 
