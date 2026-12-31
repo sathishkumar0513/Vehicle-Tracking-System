@@ -1,7 +1,7 @@
 # SAJO VTS — Vehicle & Bus Tracking Management System
 
 <p align="center">
-&#x20; \<strong>Commercial Multi-Tenant GPS Fleet Tracking SaaS Platform\</strong>
+&#x20; <strong>Commercial Multi-Tenant GPS Fleet Tracking SaaS Platform</strong>
 </p>
 
 <p align="center">
@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-&#x20; \<a href="[https://github.com/sathishkumar0513/Vehicle-Tracking-System](https://github.com/sathishkumar0513/Vehicle-Tracking-System)">GitHub Repository\</a> ·
-&#x20; \<a href="[https://sathishkumar0513.github.io/Vehicle-Tracking-System/](https://sathishkumar0513.github.io/Vehicle-Tracking-System/)">Live Interactive Demo\</a>
+&#x20; <a href="[https://github.com/sathishkumar0513/Vehicle-Tracking-System](https://github.com/sathishkumar0513/Vehicle-Tracking-System)">GitHub Repository\</a> ·
+&#x20; <a href="[https://sathishkumar0513.github.io/Vehicle-Tracking-System/](https://sathishkumar0513.github.io/Vehicle-Tracking-System/)">Live Interactive Demo\</a>
 </p>
 
 ---
