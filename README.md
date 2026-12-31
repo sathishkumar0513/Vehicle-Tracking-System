@@ -1,190 +1,608 @@
 # SAJO VTS — Vehicle & Bus Tracking Management System
 
-Commercial multi-tenant SaaS platform for GPS fleet tracking, built for the Indian market.
-Each company gets its own users, vehicles, GPS devices, drivers, trips, alerts, geofences,
-reports and settings. No company can see another company's data.
+\<p align="center">
+&#x20; \<strong>Commercial Multi-Tenant GPS Fleet Tracking SaaS Platform\</strong>
+\</p>
 
-| Item | Value |
-|---|---|
-| Product | SAJO VTS |
-| Status | **Phase 1 — Authentication, tenancy, roles and RLS in progress** |
-| Backend | Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 18, Argon2id + JWT |
-| Frontend | React, Vite, TypeScript, Tailwind CSS, Leaflet (Phase 1) |
-| GPS layer | Traccar 6.x (server-side integration only) |
-| Local dev | Windows + Git Bash, PostgreSQL 18.6 (installed) |
-| Production target | AWS EC2 + Docker Compose + Nginx + RDS PostgreSQL |
+\<p align="center">
+&#x20; Built for Indian fleet operators, transport companies, school buses, commercial vehicles and logistics businesses.
+\</p>
 
-## Repository layout
+\<p align="center">
+&#x20; \<a href="[https://github.com/sathishkumar0513/Vehicle-Tracking-System](https://github.com/sathishkumar0513/Vehicle-Tracking-System)">GitHub Repository\</a> ·
+&#x20; \<a href="[https://sathishkumar0513.github.io/Vehicle-Tracking-System/](https://sathishkumar0513.github.io/Vehicle-Tracking-System/)">Live Interactive Demo\</a>
+\</p>
 
+---
+
+## 🚀 Live Interactive Demo
+
+Explore the SAJO VTS interface through our standalone HTML demonstration.
+
+[**Open SAJO VTS Interactive Demo →**](https://sathishkumar0513.github.io/Vehicle-Tracking-System/)
+
+- Standalone HTML demonstration.
+- Uses sample demonstration data.
+- No backend installation required to view the demo.
+- Demonstrates the proposed fleet-management interface.
+
+> **Demo notice:** This is a demonstration interface using sample data. It does not represent live GPS tracking or a connection to physical tracking devices. Actual application functionality requires the SAJO VTS backend and configured GPS infrastructure.
+
+---
+
+## 📌 Project Overview
+
+SAJO VTS is a commercial multi-tenant SaaS platform designed for GPS vehicle and bus tracking management.
+
+Each registered company operates within its own isolated environment with independent:
+
+- Users and role permissions
+- Vehicles and vehicle categories
+- GPS tracking devices
+- Drivers and assignments
+- Trips and trip history
+- Live vehicle tracking
+- Alerts and notifications
+- Geofences
+- Reports and analytics
+- Company settings
+
+**Data isolation is a core requirement.** One company must never be able to access another company's information.
+
+| Project Information | Details                                                      |
+| ------------------- | ------------------------------------------------------------ |
+| Product             | SAJO VTS                                                     |
+| Category            | GPS Fleet & Bus Tracking SaaS                                |
+| Target Market       | India                                                        |
+| Architecture        | Multi-tenant SaaS                                            |
+| Current Phase       | Phase 1 – Authentication, tenancy, roles and RLS in progress |
+| Backend             | Python 3.12, FastAPI                                         |
+| Frontend            | React, Vite, TypeScript                                      |
+| Database            | PostgreSQL 18                                                |
+| GPS Integration     | Traccar 6.x                                                  |
+| Production Target   | AWS EC2 + Docker + RDS PostgreSQL                            |
+
+---
+
+## ✨ Key Features
+
+### Fleet Management
+
+- Vehicle registration and management
+- Vehicle categories
+- Driver management
+- Driver-to-vehicle assignments
+- Vehicle status monitoring
+- GPS device registration and management
+- Device assignment history
+- Device health monitoring
+
+### Live GPS Tracking
+
+- Live vehicle positions
+- Interactive Leaflet maps
+- GPS position history
+- Route visualization
+- Live tracking WebSocket
+- Traccar server-side integration
+
+### Trip Management
+
+- Automatic trip detection
+- Trip history
+- Trip details
+- Trip distance and duration summaries
+- Route visualization
+- Recorded trip events
+- Vehicle and status filters
+
+### Alerts & Notifications
+
+- Overspeed alerts
+- Ignition alerts
+- Power-disconnect alerts
+- Device-online alerts
+- Offline vehicle alerts
+- Unusual stoppage alerts
+- Geofence entry and exit alerts
+- Alert acknowledgement and resolution
+- Notification records and delivery logs
+
+### Geofence Management
+
+- Circle geofences
+- Polygon geofences
+- Geofence event history
+- Entry and exit detection
+- Geofence-based alerts
+
+### CCTV Monitoring
+
+- Vehicle CCTV camera management
+- RTSP camera relay using MediaMTX
+- HLS video playback
+- Secure, short-lived streaming links
+- Backend-proxied camera streams
+- Tenant and permission validation
+- Camera password masking
+
+### Reports & Analytics
+
+- Daily reports
+- Trip reports
+- Distance reports
+- Idle-time reports
+- Overspeed reports
+- Offline vehicle reports
+- Device health reports
+- Fleet utilization reports
+
+### User & Company Management
+
+- Multi-company architecture
+- Company management
+- User invitations
+- Role-based access control
+- Permission-based operations
+- Company profile management
+- Company-specific settings
+- PostgreSQL Row-Level Security
+
+---
+
+## 🏗️ Technology Stack
+
+| Layer                     | Technology                           |
+| ------------------------- | ------------------------------------ |
+| Backend                   | Python 3.12, FastAPI                 |
+| ORM                       | SQLAlchemy 2                         |
+| Database Migrations       | Alembic                              |
+| Database                  | PostgreSQL 18                        |
+| Geospatial Database       | PostGIS                              |
+| Authentication            | Argon2id + JWT                       |
+| Frontend                  | React + Vite                         |
+| Programming Language      | TypeScript                           |
+| Styling                   | Tailwind CSS                         |
+| Maps                      | Leaflet                              |
+| GPS Platform              | Traccar 6.x                          |
+| CCTV Relay                | MediaMTX                             |
+| Background Processing     | Redis + Celery (planned integration) |
+| Containerization          | Docker                               |
+| Reverse Proxy             | Nginx                                |
+| Production Infrastructure | AWS                                  |
+
+---
+
+## 📁 Repository Structure
+
+```text
+Vehicle-Tracking-System/
+│
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   ├── core/
+│   │   ├── models/
+│   │   ├── permissions/
+│   │   ├── repositories/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   └── workers/
+│   │
+│   ├── migrations/
+│   ├── tests/
+│   └── requirements.txt
+│
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── features/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   └── stores/
+│   │
+│   ├── package.json
+│   └── pnpm-lock.yaml
+│
+├── deployment/
+│   ├── docker/
+│   ├── mediamtx/
+│   ├── nginx/
+│   └── scripts/
+│
+├── docs/
+│   ├── index.html
+│   ├── ARCHITECTURE.md
+│   ├── DATABASE.md
+│   ├── API.md
+│   ├── GPS-INTEGRATION.md
+│   ├── SECURITY.md
+│   ├── DEPLOYMENT.md
+│   ├── PILOT-TESTING.md
+│   └── HARDWARE-QUESTIONNAIRE.md
+│
+├── scripts/
+├── .env.example
+├── .gitignore
+├── README.md
+└── start.bat
 ```
-backend/       FastAPI application, models, schemas, services, Traccar integration, tests
-frontend/      React + Vite + TypeScript application skeleton
-deployment/    Docker Compose, Dockerfiles, Nginx config, setup and backup scripts
-docs/          Architecture, database, API, GPS, security, deployment and pilot docs
-.env.example   Environment template (copy to .env; never commit .env)
-```
 
-## Quick start (local)
+---
 
-Prerequisites: Python 3.12, Node.js 22+, PostgreSQL 18.
+## ⚙️ Local Development Setup
+
+### Prerequisites
+
+Install the following:
+
+- Python 3.12
+- Node.js 22+
+- PostgreSQL 18
+- pnpm
+- Git
+
+### 1. Clone the Repository
 
 ```bash
-# 1. Create roles, sajo_vts_db, sajo_vts_test and local .env (reads admin password from env)
+git clone https://github.com/sathishkumar0513/Vehicle-Tracking-System.git
+
+cd Vehicle-Tracking-System
+```
+
+### 2. Configure the Database
+
+Create the database roles and databases using the setup script.
+
+```bash
 POSTGRES_ADMIN_PASSWORD='<postgres password>' python deployment/scripts/setup_local_db.py
+```
 
-# 2. Backend
+### 3. Configure Environment Variables
+
+Copy the environment template.
+
+```bash
+copy .env.example .env
+```
+
+Configure your local database credentials, JWT settings and other required environment variables.
+
+Never commit `.env` or real credentials.
+
+### 4. Backend Setup
+
+```bash
 cd backend
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt
-.venv/Scripts/python -m alembic upgrade head       # apply migrations (owner role)
-.venv/Scripts/python -m pytest                     # uses sajo_vts_test
-.venv/Scripts/python scripts/create_super_admin.py --email admin@sajo.in --full-name "SAJO Admin"
-.venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-# 3. Frontend (new terminal)
+python -m venv .venv
+
+.venv/Scripts/python -m pip install -r requirements.txt
+
+.venv/Scripts/python -m alembic upgrade head
+
+.venv/Scripts/python -m pytest
+
+.venv/Scripts/python scripts/create_super_admin.py --email admin@sajo.in --full-name "SAJO Admin"
+
+.venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+### 5. Frontend Setup
+
+Open another terminal.
+
+```bash
 cd frontend
+
 pnpm install
+
 pnpm dev
 ```
 
-Phase 1 backend endpoints: `/api/v1/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`,
-`/companies`, `/companies/{id}`, `/companies/{id}/activate|deactivate`, `/company/settings`,
-`/users`, `/users/invite`, `/users/{id}`, `/roles`, `/vehicle-categories`, `/vehicles`
-(list, create, get, patch, archive), `/devices` (list, register, get, patch),
-`/devices/{id}/assign`, `/devices/{id}/unassign`, `/devices/{id}/assignments`,
-`/devices/{id}/health`, `/devices/{id}/sync`, `/tracking/current`, `/tracking/positions`,
-`/tracking/route`, `/tracking/trips`, `/trips`, `/trips/{id}`,
-`/alerts`, `/alerts/{id}`, `/alerts/{id}/acknowledge`, `/alerts/{id}/resolve`,
-`/alerts/{id}/notifications`, `/alerts/rules` (list, create, get, patch, delete), and WebSocket `/ws/tracking`
-for live position updates.
+### 6. Access the Application
 
-Traccar integration (Phase 1, mock-tested; no live Traccar server locally):
-- Device registration creates or links the Traccar device by IMEI when `TRACCAR_ENABLED=true`.
-  `POST /api/v1/devices/{id}/sync` links older local devices.
-- Live positions: `.venv/Scripts/python -m app.workers.traccar_consumer` runs the server-side
-  WebSocket consumer and stores positions and current positions. The browser WebSocket
-  `/ws/tracking` sends current positions and new alerts for subscribed tenant vehicles.
-  The frontend live map UI (`frontend/src/features/tracking`) logs in with `/auth/login`,
-  loads active vehicles, current positions and recent alerts through the existing APIs,
-  subscribes to `/ws/tracking`, and shows live positions and alerts.
-- The frontend alerts module (`frontend/src/features/alerts`, route `/alerts`) lists alerts
-  with status and type filters and pagination, shows alert details and notification records
-  with delivery logs, and lets users with `alerts.manage` acknowledge or resolve alerts.
-  Users without `alerts.manage` can view alerts only.
-- The frontend alert rules module (`frontend/src/features/alerts`, route `/alerts/rules`)
-  lists alert rules and lets users with `alerts.manage` create, edit and delete them through
-  the existing `/alerts/rules` APIs. Users without `alerts.manage` can view rules only.
-- The frontend trips module (`frontend/src/features/trips`, route `/trips`) lists trips with
-  vehicle, status and time filters and pagination, and shows trip details with summary
-  values, the route on a Leaflet map and recorded trip events. It uses the existing
-  `/trips` APIs and the `trips.read` permission.
-- The frontend vehicles module (`frontend/src/features/vehicles`, route `/vehicles`) lists
-  vehicles with search, category and status filters and pagination, and lets users with
-  `vehicles.manage` create, edit and archive vehicles through the existing `/vehicles` and
-  `/vehicle-categories` APIs. Users without `vehicles.manage` can view vehicles only.
-- The frontend devices module (`frontend/src/features/devices`, route `/devices`) lists GPS
-  devices with search, status filter and pagination, and shows device details, assignment
-  history and device health. Users with `devices.manage` can register and edit devices;
-  users with `devices.assign` can assign and unassign vehicles; users without those
-  permissions can view devices only. `POST /devices/{id}/sync` is not shown in the UI while
-  Traccar is disabled locally.
-- The frontend users module (`frontend/src/features/users`, route `/users`) lists company
-  users with search and shows user details. Users with `users.invite` can invite a user with
-  a role (new users need a full name and password of at least 10 characters); users with
-  `users.update` can edit name, phone, role and status; users with `users.remove` can remove
-  a user. Role names come from `/roles` when the role has `roles.read`.
-- The frontend company settings module (`frontend/src/features/settings`, route `/settings`)
-  shows and edits the company profile through `/companies/{id}` and the company settings
-  through `/company/settings`. Users with `company.read` can view them; users with
-  `company.manage` can edit the profile (name, email, phone, address, timezone) and the
-  settings (timezone, distance and speed units, currency, offline, overspeed and stoppage
-  thresholds).
-- Trip detection runs inside position ingestion. It creates `trips`, `trip_points` and
-  `trip_events` rows and is read through `GET /api/v1/trips`, `GET /api/v1/trips/{id}` and
-  `GET /api/v1/tracking/trips`. Thresholds are fixed in code for Phase 1.
-- Alert rules and alerts are stored and served at `/api/v1/alerts` and
-  `/api/v1/alerts/rules`. Overspeed, ignition, power-disconnect and geofence
-  entry/exit rules are evaluated on position ingestion, inside the ingestion
-  transaction. Offline and unusual-stoppage rules are evaluated by a periodic worker:
-  `.venv/Scripts/python -m app.workers.alert_worker` (every
-  `ALERT_OFFLINE_SCAN_SECONDS`, default 60 s). Cooldown is per rule and vehicle. The
-  offline worker marks `current_positions.status` as `offline` when a rule threshold is
-  reached, and a new fix clears it. Every new alert creates notification records; the
-  notification worker `.venv/Scripts/python -m app.workers.notification_worker` writes
-  delivery logs (`in_app` is delivered; email, SMS and WhatsApp fail until a provider is
-  configured). Geofences support circle and polygon shapes at `/api/v1/geofences`, with
-  entry/exit events at `GET /api/v1/geofences/events`. Entry/exit alerts are stored as
-  normal `alerts` rows. Real notification providers are still pending.
+| Service           | Local URL                                                |
+| ----------------- | -------------------------------------------------------- |
+| Frontend          | [http://127.0.0.1:5173](http://127.0.0.1:5173)           |
+| Backend API       | [http://127.0.0.1:8000](http://127.0.0.1:8000)           |
+| API Documentation | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
 
-Open `http://127.0.0.1:5173` for the web app and `http://127.0.0.1:8000/docs` for API docs.
+---
 
-Vehicle CCTV live view (relay):
-- RTSP cameras cannot play in a browser. Run the MediaMTX relay with
-  `deployment/mediamtx/mediamtx.yml` (HLS and control API on 127.0.0.1 only). Set
-  `CCTV_RELAY_API_URL` and `CCTV_RELAY_HLS_URL` in `.env` when the relay uses other hosts.
-- `GET /api/v1/cctv/cameras/{id}/live` checks the user's tenant and permission, checks that
-  the camera is active, asks the relay to publish the camera stream as HLS on demand, and
-  returns a short-lived signed backend link (`/api/v1/cctv/relay/<token>/index.m3u8`).
-  RTSP cameras and camera URLs that contain a password always use the relay. Camera URLs and
-  passwords never go to the browser. Plain HLS and HTTP cameras return their own URL.
-  WebRTC cameras are refused with `live_unsupported` because there is no WebRTC player.
-- The backend proxy checks the signed link on every playlist and segment request. The link
-  expires after `CCTV_LIVE_TOKEN_TTL_SECONDS` (default 300 s), is tied to one user, tenant
-  and camera, and stops working when the user is disabled or the camera is inactive or
-  archived. The player requests a new link before expiry. The relay HLS server stays on
-  localhost and is never sent to browsers.
-- Camera reads (list, detail, audit snapshots) mask the password in the stream URL as
-  `user:***@host`. Saving the edit form with the masked URL keeps the saved real URL.
-- The CCTV page plays HLS with hls.js (or native HLS) and HTTP with native video. WebRTC
-  playback was removed because it could not be tested here. Archiving a camera, changing
-  its stream or setting it inactive removes the relay path.
+## 🔌 GPS & Traccar Integration
 
-## Current environment notes
+SAJO VTS uses Traccar as its GPS tracking integration layer.
 
-- PostgreSQL 18.6 is installed and running on port 5432. Databases `sajo_vts_db` (dev) and
-  `sajo_vts_test` (tests) exist, with roles `sajo_vts_owner` and `sajo_vts_app`.
-- PostGIS is installed in the local PostgreSQL 18, but the geofence module does not use
-  it. Circle and polygon shapes are stored in plain columns and JSONB, and inside checks
-  run in Python. Entry and exit alerts are stored as `alerts` rows (`geofence_entry`,
-  `geofence_exit`), with state in `geofence_states`.
-- Docker, Redis, Nginx and Traccar are not installed yet. Docker-based compose files are
-  prepared in `deployment/docker/` but have not been run. Login rate limiting is currently
-  in-process; move it to Redis when Redis is available.
-- `TRACCAR_ENABLED=false` in the local `.env` so device registration stays local. Set it to
-  `true` (and set real Traccar credentials) only when a Traccar server is reachable. The
-  Traccar client, device sync, IMEI mapping and position ingestion are covered by mocked
-  tests only; they have not been run against a real Traccar server.
-- `deployment/docker/docker-compose.yml` defines PostGIS, Redis and Traccar for local use
-  once Docker Desktop is installed.
+Traccar integration is performed server-side. Browsers communicate with the SAJO VTS backend rather than directly with Traccar.
 
-## Security rules (non-negotiable)
+### Integration capabilities
 
-1. Never commit `.env` or real credentials. Use `.env.example` as the template.
-2. Traccar credentials stay on the server. Browsers only talk to FastAPI.
-3. Every tenant-owned table has `tenant_id` and PostgreSQL Row-Level Security.
-4. Never derive the active tenant from a frontend-supplied ID. Use the user's membership.
-5. Never modify Traccar's database tables. Use its REST API and WebSocket.
-6. Never invent GPS data. Store missing values as `NULL` and keep the source timestamp.
-7. Never report simulated GPS tests as physical hardware tests.
+- Device registration through IMEI
+- Traccar device linking
+- Device synchronization
+- Position ingestion
+- Current vehicle positions
+- Historical position retrieval
+- Live WebSocket updates
+- Trip detection from position ingestion
 
-## Documentation
+### Device Synchronization
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Database design](docs/DATABASE.md)
-- [API contract](docs/API.md)
-- [GPS integration](docs/GPS-INTEGRATION.md)
-- [Security](docs/SECURITY.md)
-- [Deployment](docs/DEPLOYMENT.md)
-- [Pilot testing](docs/PILOT-TESTING.md)
-- [Hardware questionnaire](docs/HARDWARE-QUESTIONNAIRE.md)
+When `TRACCAR_ENABLED=true`, device registration creates or links a Traccar device using its IMEI.
 
-## Phase status
+Older local devices can be synchronized using:
 
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Discovery, architecture, foundation | Complete |
-| 1 | Auth, companies, memberships, roles, RLS / vehicles, GPS devices / Traccar, live map, trips, alerts | In progress — auth, tenancy, vehicles, GPS devices, Traccar device sync, position ingestion, tracking read APIs, live tracking WebSocket, trip detection, trip read APIs, alert rules, alert lifecycle APIs, overspeed/offline/stoppage/ignition/power alert evaluation, notification records and delivery logs, frontend live map UI with live positions and alerts, frontend alerts module (filters, details, notification records, acknowledge/resolve), frontend alert rules module (list, create, edit, delete), frontend trips module (filters, details, route map, events), frontend vehicles module (search, filters, create, edit, archive), frontend devices module (search, status filter, register, edit, assign/unassign, assignment history, health), frontend users module (search, invite, edit, remove), frontend company settings module (profile and settings view/edit) done; emergency and device-online alert types evaluated on position ingestion; backend and frontend drivers module (list, create, edit, archive) added; backend and frontend reports module (daily, trips, distance, idle, overspeed, offline vehicles, device health, fleet utilization) added; geofence module (circle and polygon CRUD, Python inside checks, `geofence_states` state tracking, entry/exit alerts as alerts rows, `/geofences/events` endpoint, frontend geofences page with events list) added; device-online alert type added; notification providers pending |
-| 2 | Full fleet features, trips, geofences, alerts, reports | Not started |
-| 3 | SaaS admin, plans, billing | Not started |
-| 4 | Pilot with 3–5 physical devices, security audit, AWS | Not started |
-| 5 | Mobile apps and advanced analytics | Not started |
+```http
+POST /api/v1/devices/{id}/sync
+```
+
+### Position Consumer
+
+Start the Traccar WebSocket consumer:
+
+```bash
+.venv/Scripts/python -m app.workers.traccar_consumer
+```
+
+The consumer receives GPS positions and stores position history and current vehicle positions.
+
+### Important Integration Note
+
+Traccar integration, device synchronization and position ingestion have been tested using mocked tests. Live integration with a physical Traccar server and GPS hardware remains to be validated.
+
+---
+
+## 🗺️ Tracking & Trip Detection
+
+Trip detection runs during position ingestion.
+
+The system records:
+
+- Trips
+- Trip points
+- Trip events
+
+Trip information is available through:
+
+```http
+GET /api/v1/trips
+GET /api/v1/trips/{id}
+GET /api/v1/tracking/trips
+```
+
+Trip thresholds are currently fixed in code for Phase 1.
+
+---
+
+## 🔔 Alerts & Notifications
+
+Alert rules and alerts are stored in the SAJO VTS database.
+
+Supported alert categories include:
+
+- Overspeed
+- Ignition
+- Power disconnect
+- Geofence entry and exit
+- Device online
+- Vehicle offline
+- Unusual stoppage
+
+Position-based alert rules are evaluated during GPS position ingestion.
+
+Offline and unusual-stoppage rules are evaluated by a periodic worker.
+
+```bash
+.venv/Scripts/python -m app.workers.alert_worker
+```
+
+Notification worker:
+
+```bash
+.venv/Scripts/python -m app.workers.notification_worker
+```
+
+In-app notification delivery is supported. Email, SMS and WhatsApp delivery require provider configuration.
+
+---
+
+## 📹 Vehicle CCTV Integration
+
+SAJO VTS supports secure vehicle CCTV streaming through a MediaMTX relay.
+
+### Architecture
+
+RTSP cameras cannot be played directly by standard browser video players. SAJO VTS uses a server-side relay to provide browser-compatible streaming.
+
+### Security Features
+
+- RTSP camera URLs remain server-side.
+- Camera passwords are masked in API responses.
+- Short-lived signed streaming tokens.
+- Tokens are restricted to a user, tenant and camera.
+- Backend validates every playlist and segment request.
+- Inactive or archived cameras lose their relay access.
+- Relay HLS infrastructure remains private.
+
+### Supported Playback
+
+- HLS through hls.js or native browser support.
+- HTTP streams through native video playback.
+- WebRTC playback is currently unsupported.
+
+MediaMTX configuration:
+
+```text
+deployment/mediamtx/mediamtx.yml
+```
+
+The relay requires appropriate local or production configuration before use.
+
+---
+
+## 🔐 Security Architecture
+
+Security is a fundamental requirement of SAJO VTS.
+
+The following rules are mandatory:
+
+1. Never commit `.env` or real credentials.
+2. Traccar credentials must remain on the server.
+3. Every tenant-owned table must have `tenant_id` and PostgreSQL Row-Level Security.
+4. Never derive the active tenant from a frontend-supplied tenant ID.
+5. Use authenticated user membership to determine the active tenant.
+6. Never modify Traccar database tables directly.
+7. Use Traccar REST API and WebSocket integrations.
+8. Never invent GPS data.
+9. Store missing GPS values as `NULL` and preserve source timestamps.
+10. Never report simulated GPS tests as physical hardware tests.
+
+---
+
+## 📡 API Overview
+
+Main API groups include:
+
+| Module             | Main Endpoints               |
+| ------------------ | ---------------------------- |
+| Authentication     | `/api/v1/auth/*`             |
+| Companies          | `/api/v1/companies`          |
+| Users              | `/api/v1/users`              |
+| Roles              | `/api/v1/roles`              |
+| Vehicles           | `/api/v1/vehicles`           |
+| Vehicle Categories | `/api/v1/vehicle-categories` |
+| GPS Devices        | `/api/v1/devices`            |
+| Tracking           | `/api/v1/tracking/*`         |
+| Trips              | `/api/v1/trips`              |
+| Alerts             | `/api/v1/alerts`             |
+| Alert Rules        | `/api/v1/alerts/rules`       |
+| Geofences          | `/api/v1/geofences`          |
+| Drivers            | `/api/v1/drivers`            |
+| Reports            | `/api/v1/reports/*`          |
+| CCTV               | `/api/v1/cctv/*`             |
+
+Live tracking WebSocket:
+
+```text
+/ws/tracking
+```
+
+For complete API details, see [docs/API.md](docs/API.md).
+
+---
+
+## 📚 Project Documentation
+
+| Document                                                 | Description                          |
+| -------------------------------------------------------- | ------------------------------------ |
+| [Architecture](docs/ARCHITECTURE.md)                     | System architecture                  |
+| [Database Design](docs/DATABASE.md)                      | Database structure and relationships |
+| [API Contract](docs/API.md)                              | API endpoints and contracts          |
+| [GPS Integration](docs/GPS-INTEGRATION.md)               | Traccar and GPS integration          |
+| [Security](docs/SECURITY.md)                             | Security architecture                |
+| [Deployment](docs/DEPLOYMENT.md)                         | Deployment procedures                |
+| [Pilot Testing](docs/PILOT-TESTING.md)                   | Pilot testing plan                   |
+| [Hardware Questionnaire](docs/HARDWARE-QUESTIONNAIRE.md) | GPS hardware requirements            |
+
+---
+
+## ☁️ Production Deployment Target
+
+The planned production architecture uses AWS infrastructure.
+
+| Component          | Planned Technology    |
+| ------------------ | --------------------- |
+| Application Server | AWS EC2               |
+| Database           | Amazon RDS PostgreSQL |
+| Containers         | Docker Compose        |
+| Reverse Proxy      | Nginx                 |
+| Database Security  | PostgreSQL RLS        |
+| GPS Integration    | Traccar               |
+| Video Relay        | MediaMTX              |
+| Monitoring         | AWS CloudWatch        |
+
+Docker Compose configuration is prepared under:
+
+```text
+deployment/docker/
+```
+
+Production deployment, infrastructure hardening, monitoring and backup configuration must be validated before customer rollout.
+
+---
+
+## 📈 Development Roadmap
+
+| Phase   | Scope                                                                                                                     | Status      |
+| ------- | ------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Phase 0 | Discovery, architecture and foundation                                                                                    | Complete    |
+| Phase 1 | Authentication, tenancy, roles, RLS, vehicles, GPS devices, tracking, trips, alerts, drivers, reports, geofences and CCTV | In progress |
+| Phase 2 | Full fleet features, trips, geofences, alerts and reports                                                                 | Planned     |
+| Phase 3 | SaaS administration, subscription plans and billing                                                                       | Planned     |
+| Phase 4 | Physical-device pilot, security audit and AWS deployment                                                                  | Planned     |
+| Phase 5 | Mobile applications and advanced analytics                                                                                | Planned     |
+
+### Phase 1 Implementation Progress
+
+The current implementation includes:
+
+- Authentication and company management foundations.
+- Tenant isolation and role-based permissions.
+- Vehicle and GPS device management.
+- Driver management and vehicle assignments.
+- Traccar device synchronization.
+- GPS position ingestion and tracking APIs.
+- Live tracking WebSocket and frontend map.
+- Trip detection and trip management.
+- Alert rules and alert lifecycle management.
+- Notification records and delivery logs.
+- Geofence creation and event detection.
+- Fleet and device reports.
+- Company settings.
+- CCTV camera management and secure streaming relay.
+
+Remaining integrations and production validation are tracked in the project documentation.
+
+---
+
+## 🧪 Testing & Validation
+
+Run backend tests:
+
+```bash
+cd backend
+
+.venv/Scripts/python -m pytest
+```
+
+Frontend checks should be run using the scripts defined in:
+
+```text
+frontend/package.json
+```
+
+Physical GPS hardware, live Traccar connectivity, CCTV infrastructure and production AWS deployment must be tested independently before commercial release.
+
+---
+
+## 🤝 Contributing
+
+Contributions, feedback and suggestions are welcome.
+
+For major changes:
+
+1. Discuss the proposed feature.
+2. Create a separate development branch.
+3. Implement and test the changes.
+4. Submit a pull request.
+
+---
+
+## 📄 License
+
+License information will be added when the project's distribution and commercial licensing terms are finalized.
+
+---
+
+\<p align="center">   \<strong>SAJO VTS\</strong>\<br/>   Intelligent Vehicle & Bus Tracking Management\<br/>   Built by SAJO \</p>
